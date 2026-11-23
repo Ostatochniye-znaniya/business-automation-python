@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.enums import UserRole
@@ -16,6 +18,15 @@ class UserCreate(BaseModel):
 class UserRead(UserCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
+
+
+class RoleChangeRead(BaseModel):
+    id: int
+    actor_id: int
+    actor_name: str
+    previous_role: UserRole
+    new_role: UserRole
+    created_at: datetime
 
 
 class AccessRequestCreate(BaseModel):
