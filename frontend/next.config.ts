@@ -5,16 +5,16 @@ const backend = (process.env.BACKEND_URL || "http://127.0.0.1:8001").replace(
   "",
 );
 const config: NextConfig = {
-  basePath: "/csh",
+  basePath: "/py",
   output: "standalone",
   reactStrictMode: true,
   experimental: { proxyClientMaxBodySize: "21mb" },
   async redirects() {
     return [
-      { source: "/", destination: "/csh", basePath: false, permanent: false },
+      { source: "/", destination: "/py", basePath: false, permanent: false },
       {
         source: "/pages/:page.html",
-        destination: "/csh",
+        destination: "/py",
         basePath: false,
         permanent: false,
       },

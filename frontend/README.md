@@ -10,9 +10,9 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Адрес: http://localhost:3000/csh/login. Backend должен работать на 8001.
+Адрес: http://localhost:3000/py/login. Backend должен работать на 8001.
 Для другого адреса задайте `BACKEND_URL` перед запуском или сборкой: rewrites
-Next.js формируются при сборке. Cookie проксируется в одном origin через `/csh/api`.
+Next.js формируются при сборке. Cookie проксируется в одном origin через `/py/api`.
 
 | Роль | Основные страницы |
 | --- | --- |

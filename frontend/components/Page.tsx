@@ -17,7 +17,7 @@ export default function Page({
           color="btn-blue"
           onClick={async () => {
             await request("/auth/logout", "POST");
-            window.location.assign("/csh/login");
+            window.location.assign("/py/login");
           }}
         />
       </header>

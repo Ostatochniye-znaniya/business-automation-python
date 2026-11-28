@@ -26,13 +26,13 @@ backend. База и файлы отчётов хранятся в отдель�
 контейнеров не удаляет их. `docker compose down -v` удаляет данные и не используется
 для обычного обновления.
 
-- Главная: http://localhost:8000/
-- Локальный вход: http://localhost:8000/csh/login
-- Отчёты ЛПР: http://localhost:8000/csh/lpr/report
-- Документы декана: http://localhost:8000/csh/dof/documents
-- Swagger: http://localhost:8000/docs
-- OpenAPI: http://localhost:8000/openapi.json
-- Health: http://localhost:8000/health
+- Главная: http://localhost:8010/
+- Локальный вход: http://localhost:8010/py/login
+- Отчёты ЛПР: http://localhost:8010/py/lpr/report
+- Документы декана: http://localhost:8010/py/dof/documents
+- Swagger: http://localhost:8010/docs
+- OpenAPI: http://localhost:8010/openapi.json
+- Health: http://localhost:8010/health
 
 Для демонстрации включите `DEMO_DATA=true` в `.env` и пересоздайте backend:
 
@@ -67,9 +67,9 @@ pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend dev
 ```
 
-Откройте http://localhost:3000/csh/login. Запросы `/csh/api` проксируются к
+Откройте http://localhost:3000/py/login. Запросы `/py/api` проксируются к
 `http://127.0.0.1:8001/api`; другой адрес задаётся через `BACKEND_URL` перед запуском/сборкой Next.js.
-В Docker frontend доступен на порту 8000, backend — на 8001, MySQL — на 3306.
+В Docker frontend доступен на порту 8010, backend — на 8001, MySQL — на 3306.
 
 Для локальной генерации PDF нужны Unicode-шрифты: Times New Roman (все начертания)
 и Arial на Windows, Times New Roman на macOS для приказов; на Linux — пакеты
@@ -239,7 +239,18 @@ CI проверяет Python, frontend, миграции и workflow на MySQL,
 
 Production workflow использует серверный `.env` и проект Compose
 `knowledge-production`; настройте `SERVER_HOST`, `SERVER_USER`, `SSH_PRIVATE_KEY`
-в секретах GitHub. Старые preview-workflow сохранены: они относятся к прежнему
+в секретах GitHub.
+
+На общем домене подключите [правила для `/py`](nginx/py-location.conf) через
+`include` внутри существующего HTTPS-блока `server` внешнего Nginx. Они передают
+`/py` и `/py/…` в Next.js с исходным путём. Next.js обслуживает страницы и статику,
+а `/py/api/…` проксирует в FastAPI. Правила рассчитаны на Nginx на хосте и
+стандартный `APP_PORT=8010`. При другом `APP_PORT` укажите его в `proxy_pass`.
+Если внешний Nginx работает в контейнере, подключите его и frontend к общей
+Docker-сети и укажите в `proxy_pass` сетевой адрес frontend на порту `3000`.
+Перед перечитыванием конфига выполните `nginx -t` в окружении прокси.
+
+Старые preview-workflow сохранены: они относятся к прежнему
 окружению Flask и требуют отдельного согласования с администратором общих стендов.
 
 Браузерный сквозной тест запускает отдельный временный HTTP-сервер и временную БД:

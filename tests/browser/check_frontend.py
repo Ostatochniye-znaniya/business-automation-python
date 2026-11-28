@@ -175,7 +175,7 @@ async def run(output: Path):
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             env={**os.environ, "NEXT_TELEMETRY_DISABLED": "1"},
         )
-        base = f"http://127.0.0.1:{port}/csh"
+        base = f"http://127.0.0.1:{port}/py"
         try:
             import httpx
 

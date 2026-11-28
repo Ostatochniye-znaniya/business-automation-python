@@ -27,7 +27,7 @@ export default function Login() {
       const user = await request<User>("/auth/dev-login", "POST", {
         user_id: Number(selected),
       });
-      window.location.assign("/csh" + homeFor(user.role));
+      window.location.assign("/py" + homeFor(user.role));
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -36,7 +36,7 @@ export default function Login() {
   }
   return (
     <main className="login-card">
-      <img src="/csh/mpu_logo_l.png" width="220" alt="Московский Политех" />
+      <img src="/py/mpu_logo_l.png" width="220" alt="Московский Политех" />
       <h1>Проверка остаточных знаний</h1>
       <p>Локальный стенд. Выберите сотрудника для входа.</p>
       <Notice text={error} error />
