@@ -58,9 +58,19 @@ python -m uvicorn app.main:app --reload --port 8001
 
 ## Продакшн
 
-- Пуш в `main` запускает деплой по SSH со сборкой образов на сервере. На сервере нужен `.env` с `APP_ENV=production`. [Workflow деплоя](.github/workflows/deploy.yml)
-- На общем домене Nginx направляет `/py` во фронтенд. [Шаблон Nginx](nginx/py-location.conf)
-- Локальный вход в проде отключён. Университетский SSO пока не подключён (ожидается).
+Пуш в `main` запускает сборку в GitHub Actions и деплой образов из GHCR по SSH. [Workflow деплоя](.github/workflows/deploy.yml)
+
+| Параметр Actions | Тип | Назначение |
+| --- | --- | --- |
+| `SERVER_HOST` | Секрет | Адрес сервера |
+| `SERVER_USER` | Секрет | SSH-пользователь |
+| `SSH_PRIVATE_KEY` | Секрет | Приватный SSH-ключ |
+| `SERVER_PROJECT_DIR` | Переменная | Путь к клону. По умолчанию `~/business-automation` у SSH-пользователя |
+
+В каталоге проекта нужен `.env` с `APP_ENV=production`.
+На общем домене Nginx направляет `/py` во фронтенд. [Шаблон Nginx](nginx/py-location.conf)
+
+Локальный вход в проде отключён. Университетский SSO пока не подключён (ожидается).
 
 ## Документация
 
