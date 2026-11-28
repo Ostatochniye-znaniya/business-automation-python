@@ -6,6 +6,7 @@ __pycache__/
 *.egg-info/
 .coverage
 .idea/
+.DS_Store
 storage/
 .qa/
 pytest-cache-files-*/
