@@ -10,15 +10,7 @@ const config: NextConfig = {
   reactStrictMode: true,
   experimental: { proxyClientMaxBodySize: "21mb" },
   async redirects() {
-    return [
-      { source: "/", destination: "/py", basePath: false, permanent: false },
-      {
-        source: "/pages/:page.html",
-        destination: "/py",
-        basePath: false,
-        permanent: false,
-      },
-    ];
+    return [{ source: "/", destination: "/py", basePath: false, permanent: false }];
   },
   async rewrites() {
     return [

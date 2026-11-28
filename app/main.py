@@ -1,12 +1,8 @@
-import json
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 from time import perf_counter
 
 from fastapi import FastAPI, Request
-from fastapi.responses import Response
-from fastapi.staticfiles import StaticFiles
 
 from app.api.router import api_router
 from app.core.config import get_settings
@@ -50,27 +46,11 @@ def create_app() -> FastAPI:
         )
         return response
 
-    @application.get("/app-config.js", include_in_schema=False)
-    async def frontend_config() -> Response:
-        return Response(
-            "window.APP_CONFIG = "
-            + json.dumps({"apiBase": settings.API_PREFIX, "demoData": settings.DEMO_DATA})
-            + ";",
-            media_type="application/javascript",
-            headers={"Cache-Control": "no-store"},
-        )
-
     application.include_router(api_router, prefix=settings.API_PREFIX)
 
     @application.get("/health", tags=["health"])
     async def health() -> dict[str, str]:
         return {"status": "ok"}
-
-    # Статика монтируется только по флагу: mount("/") перехватывает все пути,
-    # добавленные после create_app(), и ломает регистрацию маршрутов в тестах.
-    if settings.SERVE_FRONTEND:
-        frontend_dir = Path(__file__).resolve().parent.parent / "legacy" / "frontend-static"
-        application.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
 
     return application
 

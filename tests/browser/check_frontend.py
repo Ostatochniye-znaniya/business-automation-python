@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 
 async def run(output: Path):
-    os.environ.update(SERVE_FRONTEND="false", APP_ENV="test", DEMO_DATA="false")
+    os.environ.update(APP_ENV="test", DEMO_DATA="false")
     from app.core.config import get_settings
 
     get_settings.cache_clear()

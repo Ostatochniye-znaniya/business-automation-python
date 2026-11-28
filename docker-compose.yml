@@ -19,7 +19,6 @@ services:
     build: .
     env_file: .env
     environment:
-      SERVE_FRONTEND: "false"
       DEMO_DATA: ${DEMO_DATA:-false}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8001}:8000"

@@ -50,9 +50,6 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Legacy frontend regression tests
-        run: node --test tests/frontend/*.test.cjs
-
   mysql:
     name: MySQL migrations and workflow
     runs-on: ubuntu-latest
