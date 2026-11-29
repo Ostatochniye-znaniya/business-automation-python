@@ -68,6 +68,14 @@ class ParticipationSave(BaseModel):
         return self
 
 
+class ParticipationRead(BaseModel):
+    group_id: int
+    period_id: int
+    participates: bool | None = Field(description="null, если решение ещё не сохранено")
+    discipline_ids: list[int] = Field(default_factory=list)
+    reason: str | None = None
+
+
 class AssignmentSave(BaseModel):
     teacher_id: int = Field(gt=0)
     scheduled_at: datetime

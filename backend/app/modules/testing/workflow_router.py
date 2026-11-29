@@ -8,6 +8,7 @@ from app.modules.testing.schemas import (
     AgreementSave,
     AssignmentSave,
     KnowledgeTestRead,
+    ParticipationRead,
     ParticipationSave,
 )
 from app.modules.testing.workflow import TestingWorkflow
@@ -39,6 +40,16 @@ async def eligible_groups(period_id: int, session: Session, actor: Actor):
         StudyGroupRead.model_validate(group)
         for group in await GroupService(session).eligible_groups(period_id, actor)
     ]
+
+
+@router.get("/participation", response_model=ParticipationRead)
+async def get_participation(
+    group_id: Annotated[int, Query(gt=0)],
+    period_id: Annotated[int, Query(gt=0)],
+    session: Session,
+    actor: Actor,
+):
+    return await TestingWorkflow(session).get_participation(group_id, period_id, actor)
 
 
 @router.put("/participation")
