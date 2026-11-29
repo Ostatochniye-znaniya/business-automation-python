@@ -16,7 +16,7 @@ services:
       timeout: 5s
       retries: 8
   backend:
-    build: .
+    build: ./backend
     env_file: .env
     environment:
       DEMO_DATA: ${DEMO_DATA:-false}
@@ -34,7 +34,7 @@ services:
       timeout: 5s
       retries: 5
   migrate:
-    build: .
+    build: ./backend
     env_file: .env
     command: ["alembic", "upgrade", "head"]
     depends_on:

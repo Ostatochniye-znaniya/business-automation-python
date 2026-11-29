@@ -48,12 +48,12 @@ pnpm --dir frontend dev
 docker compose up --wait db
 python -m venv .venv
 . .venv/bin/activate
-python -m pip install -e '.[dev]'
-alembic upgrade head
+python -m pip install -e './backend[dev]'
+alembic -c backend/alembic.ini upgrade head
 python -m uvicorn app.main:app --reload --port 8001
 ```
 
-Для проверок бэкенда используйте `python -m pytest` и `ruff check .`.
+Для проверок бэкенда используйте `python -m pytest backend/tests` и `ruff check backend`.
 Остальные проверки описаны в [workflow CI](.github/workflows/ci.yml).
 
 ## Продакшн
