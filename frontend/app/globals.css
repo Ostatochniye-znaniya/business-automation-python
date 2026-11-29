@@ -872,7 +872,7 @@
   }
 
   .theme-aware-logo {
-    content: url("/csh/mpu_logo_l.png");
+    content: url("/py/mpu_logo_l.png");
     height: 55px;
     width: auto;
     max-width: 100%;
@@ -880,11 +880,11 @@
   }
 
   :root.dark .theme-aware-logo {
-    content: url("/csh/mpu_logo_d.png");
+    content: url("/py/mpu_logo_d.png");
   }
 
   .navbar-title-logo {
-    content: url("/csh/logo_d.png");
+    content: url("/py/logo_d.png");
     height: 55px;
     width: auto;
     max-width: 100%;
@@ -892,7 +892,7 @@
   }
 
   :root.dark .navbar-title-logo {
-    content: url("/csh/logo_l.png");
+    content: url("/py/logo_l.png");
   }
 
   .bg-gradient {
@@ -1600,7 +1600,7 @@ body {
 
 /* Эмблема из logo_l.png — под тёмную тему, в светлой берём эмблему из logo_d.png (как в сайдбаре) */
 :root:not(.dark) .preloader-logo {
-  content: url("/csh/logo_icon_d.png");
+  content: url("/py/logo_icon_d.png");
 }
 
 .preloader.is-finished .preloader-logo {

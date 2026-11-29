@@ -1,0 +1,10 @@
+services:
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE}"
+    pull_policy: never
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE}"
+    pull_policy: never
+  migrate:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE}"
+    pull_policy: never

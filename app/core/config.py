@@ -13,7 +13,6 @@ class Settings(BaseSettings):
     API_PREFIX: str = "/api"
     DATABASE_URL: str = "mysql+asyncmy://knowledge:knowledge@localhost:3306/knowledge_app"
     LOG_LEVEL: str = "INFO"
-    SERVE_FRONTEND: bool = False
     DEMO_DATA: bool = False
     DEV_USER_ID: int | None = Field(default=None, gt=0)
     REPORT_STORAGE_DIR: str = "storage/reports"

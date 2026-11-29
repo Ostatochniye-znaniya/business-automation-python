@@ -2,7 +2,6 @@
 .venv
 .env
 .env.*
-legacy
 tests
 __pycache__
 .pytest_cache

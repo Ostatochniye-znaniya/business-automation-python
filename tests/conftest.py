@@ -8,7 +8,6 @@ from app.main import create_app
 def application(monkeypatch):
     from app.core.config import get_settings
 
-    monkeypatch.setenv("SERVE_FRONTEND", "false")
     monkeypatch.setenv("DEBUG", "false")
     get_settings.cache_clear()
     yield create_app()

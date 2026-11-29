@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 
 async def run(output: Path):
-    os.environ.update(SERVE_FRONTEND="false", APP_ENV="test", DEMO_DATA="false")
+    os.environ.update(APP_ENV="test", DEMO_DATA="false")
     from app.core.config import get_settings
 
     get_settings.cache_clear()
@@ -175,7 +175,7 @@ async def run(output: Path):
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             env={**os.environ, "NEXT_TELEMETRY_DISABLED": "1"},
         )
-        base = f"http://127.0.0.1:{port}/csh"
+        base = f"http://127.0.0.1:{port}/py"
         try:
             import httpx
 
