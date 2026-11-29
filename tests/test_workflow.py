@@ -349,6 +349,8 @@ async def test_orders_are_persisted_and_published_orders_immutable(client, workf
     document = await client.get(f"/api/orders/{identifier}/file")
     assert document.status_code == 200, document.text
     assert document.content.startswith(b"%PDF")
+    assert (await client.put(f"/api/orders/{identifier}", json=payload)).status_code == 403
+    workflow["actor"] = workflow["actor"].model_copy(update={"role": UserRole.LPR})
     assert (await client.put(f"/api/orders/{identifier}", json=payload)).status_code == 409
     assert any(row["id"] == identifier for row in (await client.get("/api/orders")).json())
 

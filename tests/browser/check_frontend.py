@@ -271,13 +271,13 @@ async def run(output: Path):
                 await page.get_by_label("Аудитория", exact=True).fill("А-101")
                 await mutation(
                     "/assignment",
-                    lambda: page.get_by_role("button", name="Сохранить черновик", exact=True).click(),
+                    lambda: page.get_by_role("button", name="Сохранить", exact=True).click(),
                 )
                 await login(3)
                 await page.get_by_label("Проверка", exact=True).select_option(str(identifier))
                 await mutation(
                     "/agreement",
-                    lambda: page.get_by_role("button", name="Сформировать приказ", exact=True).click(),
+                    lambda: page.get_by_role("button", name="Сохранить", exact=True).click(),
                 )
                 await page.get_by_role("link", name="Отчёты", exact=True).click()
                 await page.get_by_role("button", name="Ведомость", exact=True).click()
@@ -411,7 +411,7 @@ async def run(output: Path):
                 await page.screenshot(path=str(output / "recommendations.png"), full_page=True)
                 await page.goto(base + "/lpr/order")
                 await page.get_by_role(
-                    "button", name="Сформировать новый приказ", exact=True
+                    "button", name="Создать приказ", exact=True
                 ).click()
                 dialog = page.get_by_role("dialog")
                 await dialog.get_by_label("Номер приказа", exact=True).fill("42-ОД")
@@ -465,7 +465,6 @@ async def run(output: Path):
                     "/lpr/report",
                     "/access-rights",
                     "/lpr/settings",
-                    "/lpr/settings/dates",
                 ]:
                     await page.goto(base + route)
                     await expect(page.locator("main h1")).to_be_visible()

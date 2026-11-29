@@ -2,6 +2,7 @@ from pydantic import ValidationError as SchemaValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums import UserRole
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.permissions import MANAGERS, audit, require_role
 from app.modules.orders.models import Order
@@ -33,8 +34,11 @@ class OrderService:
     async def save(self, data: OrderCreate, actor: UserRead, order_id: int | None = None) -> Order:
         require_role(actor, MANAGERS)
         order = await self.get_by_id(order_id, for_update=True) if order_id else Order()
-        if order_id and not order.draft:
-            raise ConflictError("Опубликованный приказ нельзя изменить")
+        is_issued = order_id is not None and not order.draft
+        if is_issued:
+            require_role(actor, {UserRole.LPR})
+            if data.draft:
+                raise ConflictError("Сформированный приказ нельзя перевести в черновик")
         period = (
             await self.session.get(TestingPeriod, data.period_id, with_for_update=not data.draft)
             if data.period_id
@@ -43,9 +47,13 @@ class OrderService:
         if period is None and data.period_id:
             raise NotFoundError("TestingPeriod not found")
         if not data.draft:
+            if is_issued:
+                data.details["paperReportsRequired"] = order.details.get(
+                    "paperReportsRequired", "false"
+                )
             paper_required = self.validate_publication(data, period)
             data.details["paperReportsRequired"] = str(paper_required).lower()
-            if period is not None:
+            if not is_issued and period is not None:
                 for key in ("surveyStartDate", "surveyEndDate", "surveySummaryDate"):
                     data.details.pop(key, None)
                 if period.paper_reports_required != paper_required:
@@ -63,8 +71,8 @@ class OrderService:
 
     @staticmethod
     def validate_publication(data: OrderCreate, period: TestingPeriod | None) -> bool:
-        if not data.number or not data.number.strip() or period is None:
-            raise ValidationError("Для публикации укажите номер приказа и проверяемый период")
+        if not data.number or not data.number.strip() or not data.date or period is None:
+            raise ValidationError("Для публикации укажите номер, дату приказа и проверяемый период")
         if data.year != period.academic_year or data.semester != (
             "Осень" if period.semester == 1 else "Весна"
         ):
