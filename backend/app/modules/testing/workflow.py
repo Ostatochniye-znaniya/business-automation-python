@@ -1,6 +1,6 @@
 from datetime import UTC
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import KnowledgeTestStatus, UserRole
@@ -13,7 +13,12 @@ from app.modules.groups.recommendation_models import GroupRecommendation
 from app.modules.periods.service import PeriodService
 from app.modules.students.models import Student
 from app.modules.testing.models import GroupParticipation, KnowledgeTest
-from app.modules.testing.schemas import AgreementSave, AssignmentSave, ParticipationSave
+from app.modules.testing.schemas import (
+    AgreementSave,
+    AssignmentSave,
+    ParticipationRead,
+    ParticipationSave,
+)
 from app.modules.users.models import User
 from app.modules.users.schemas import UserRead
 
@@ -83,6 +88,40 @@ class TestingWorkflow:
         if write:
             await PeriodService(self.session).require_editable(test.period_id)
         return test
+
+    async def get_participation(
+        self, group_id: int, period_id: int, actor: UserRead
+    ) -> ParticipationRead:
+        require_role(actor, PLANNERS)
+        group = await self.session.get(StudyGroup, group_id)
+        if group is None:
+            raise NotFoundError("Группа не найдена")
+        await require_department(self.session, actor, group.department_id)
+        await PeriodService(self.session).get_by_id(period_id)
+        query = (
+            select(GroupParticipation.participates, GroupParticipation.reason, KnowledgeTest.discipline_id)
+            .outerjoin(
+                KnowledgeTest,
+                and_(
+                    GroupParticipation.participates.is_(True),
+                    KnowledgeTest.group_id == GroupParticipation.group_id,
+                    KnowledgeTest.period_id == GroupParticipation.period_id,
+                    KnowledgeTest.status != KnowledgeTestStatus.CANCELLED,
+                ),
+            )
+            .where(GroupParticipation.group_id == group_id, GroupParticipation.period_id == period_id)
+        )
+        rows = (await self.session.execute(query)).all()
+        decision = ParticipationRead(group_id=group_id, period_id=period_id, participates=None)
+        if rows:
+            decision.participates = rows[0].participates
+            if decision.participates:
+                decision.discipline_ids = sorted({
+                    row.discipline_id for row in rows if row.discipline_id is not None
+                })
+            else:
+                decision.reason = rows[0].reason
+        return decision
 
     async def select_group(self, data: ParticipationSave, actor: UserRead) -> GroupParticipation:
         require_role(actor, PLANNERS)
