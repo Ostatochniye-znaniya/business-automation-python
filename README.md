@@ -71,8 +71,3 @@ python -m uvicorn app.main:app --reload --port 8001
 На общем домене Nginx направляет `/py` во фронтенд. [Шаблон Nginx](nginx/py-location.conf)
 
 Локальный вход в проде отключён. Университетский SSO пока не подключён (ожидается).
-
-## Документация
-
-- [Требования и рабочие сценарии](docs/requirements.md)
-- [Архитектура и границы модулей](docs/architecture.md)
