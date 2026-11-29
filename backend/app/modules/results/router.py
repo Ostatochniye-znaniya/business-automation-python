@@ -1,11 +1,16 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
-from app.modules.results.schemas import TestResultCreate, TestResultRead
-from app.modules.results.service import ResultService
+from app.modules.results.schemas import (
+    StatementErrorResponse,
+    StatementSave,
+    TestResultCreate,
+    TestResultRead,
+)
+from app.modules.results.service import InvalidStatementError, ResultService
 from app.modules.users.dependencies import get_current_user
 from app.modules.users.schemas import UserRead
 
@@ -19,6 +24,26 @@ async def save_result(
     actor: Annotated[UserRead, Depends(get_current_user)],
 ):
     return await ResultService(session).save_result(data, actor)
+
+
+@router.put(
+    "/statement/{test_id}",
+    response_model=list[TestResultRead],
+    responses={422: {"model": StatementErrorResponse}},
+)
+async def save_statement(
+    test_id: Annotated[int, Path(gt=0)],
+    data: StatementSave,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    actor: Annotated[UserRead, Depends(get_current_user)],
+):
+    try:
+        return await ResultService(session).save_statement(test_id, data.rows, actor)
+    except InvalidStatementError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=[error.model_dump() for error in exc.errors],
+        ) from exc
 
 
 @router.post("/complete/{test_id}")
