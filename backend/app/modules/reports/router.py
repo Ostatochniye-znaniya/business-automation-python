@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.reports.schemas import ReportOverview, ReportRead
 from app.modules.reports.service import ReportService
 from app.modules.users.dependencies import get_current_user
@@ -16,7 +17,7 @@ def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> Re
     return ReportService(session)
 
 
-@router.get("/overview", response_model=list[ReportOverview])
+@router.get("/overview", response_model=PaginatedResponse[ReportOverview])
 async def overview(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     actor: Annotated[UserRead, Depends(get_current_user)],
@@ -44,7 +45,7 @@ async def overview(
     )
 
 
-@router.get("", response_model=list[ReportRead])
+@router.get("", response_model=PaginatedResponse[ReportRead])
 async def list_entities(
     service: Annotated[ReportService, Depends(get_service)],
     actor: Annotated[UserRead, Depends(get_current_user)],

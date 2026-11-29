@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.groups.schemas import GroupTestingOverview, StudyGroupRead, StudyProgramRead
 from app.modules.groups.service import GroupService
 
@@ -15,7 +16,7 @@ def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> Gr
     return GroupService(session)
 
 
-@router.get("", response_model=list[StudyGroupRead])
+@router.get("", response_model=PaginatedResponse[StudyGroupRead])
 async def list_entities(
     service: Annotated[GroupService, Depends(get_service)],
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -24,7 +25,7 @@ async def list_entities(
     study_program_id: Annotated[int | None, Query(gt=0)] = None,
     academic_year: Annotated[str | None, Query(pattern=r"^\d{4}/\d{4}$")] = None,
     semester: Annotated[int | None, Query(ge=1, le=2)] = None,
-) -> list[StudyGroupRead]:
+) -> PaginatedResponse[StudyGroupRead]:
     return await service.list_groups(
         offset=offset,
         limit=limit,
@@ -35,7 +36,7 @@ async def list_entities(
     )
 
 
-@router.get("/testing-overview", response_model=list[GroupTestingOverview])
+@router.get("/testing-overview", response_model=PaginatedResponse[GroupTestingOverview])
 async def testing_overview(
     service: Annotated[GroupService, Depends(get_service)],
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -62,7 +63,7 @@ async def get_entity(
     return await service.get_by_id(entity_id)
 
 
-@programs_router.get("", response_model=list[StudyProgramRead])
+@programs_router.get("", response_model=PaginatedResponse[StudyProgramRead])
 async def list_programs(
     service: Annotated[GroupService, Depends(get_service)],
     faculty_id: Annotated[int | None, Query(gt=0)] = None,

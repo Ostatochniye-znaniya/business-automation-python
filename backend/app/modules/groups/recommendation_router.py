@@ -5,6 +5,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.groups.recommendation_schemas import (
     RecommendationHistoryRead,
     RecommendationRead,
@@ -21,7 +22,7 @@ def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> Re
     return RecommendationService(session)
 
 
-@router.get("", response_model=list[RecommendationRead])
+@router.get("", response_model=PaginatedResponse[RecommendationRead])
 async def list_recommendations(
     service: Annotated[RecommendationService, Depends(get_service)],
     period_id: Annotated[int | None, Query(gt=0)] = None,
@@ -43,7 +44,7 @@ async def save_recommendations(
     return await service.save(data, actor)
 
 
-@router.get("/history", response_model=list[RecommendationHistoryRead])
+@router.get("/history", response_model=PaginatedResponse[RecommendationHistoryRead])
 async def history(
     group_id: Annotated[int, Query(gt=0)],
     service: Annotated[RecommendationService, Depends(get_service)],

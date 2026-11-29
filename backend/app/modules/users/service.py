@@ -1,6 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.exceptions import NotFoundError
 from app.modules.users.models import User
 
@@ -23,5 +24,9 @@ class UserService:
             raise NotFoundError("User not found")
         return entity
 
-    async def list_users(self, offset: int = 0, limit: int = 100) -> list[User]:
-        return list((await self.session.scalars(select(User).offset(offset).limit(limit))).all())
+    async def list_users(self, offset: int = 0, limit: int = 100) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session, select(User).order_by(User.id), offset=offset, limit=limit
+        )

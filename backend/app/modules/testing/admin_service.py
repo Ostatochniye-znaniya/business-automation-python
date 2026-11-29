@@ -3,6 +3,7 @@ from datetime import UTC
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.enums import KnowledgeTestStatus, UserRole
 from app.core.exceptions import NotFoundError
 from app.core.permissions import require_role
@@ -115,7 +116,7 @@ class AdminCheckService:
         electronic_status: ElectronicReportFilter | None = None,
         offset: int,
         limit: int,
-    ) -> AdminChecksPage:
+    ) -> PaginatedResponse:
         require_role(actor, {UserRole.ADMIN})
         query = self._query()
         if search and (term := search.strip().lower()):
@@ -149,7 +150,12 @@ class AdminCheckService:
         result = await self.session.execute(
             query.order_by(KnowledgeTest.id.desc()).offset(offset).limit(limit)
         )
-        return AdminChecksPage(items=[self._read(*row) for row in result], total=total or 0)
+        return PaginatedResponse(
+            items=[self._read(*row) for row in result],
+            total=total or 0,
+            offset=offset,
+            limit=limit,
+        )
 
     async def get_check(self, actor: UserRead, check_id: int) -> AdminCheckRead:
         require_role(actor, {UserRole.ADMIN})

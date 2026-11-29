@@ -25,8 +25,11 @@ class DashboardService:
         period = await self.periods.get_by_id(period_id)
         rows = []
         offset = 0
-        while departments := await self.departments.list_departments(offset=offset, limit=100):
-            for department in departments:
+        while True:
+            page = await self.departments.list_departments(offset=offset, limit=100)
+            if not page.items:
+                break
+            for department in page.items:
                 from app.core.enums import DepartmentType
 
                 if department.type not in {DepartmentType.FACULTY, DepartmentType.INSTITUTE}:
@@ -53,5 +56,5 @@ class DashboardService:
                         ),
                     )
                 )
-            offset += len(departments)
+            offset += len(page.items)
         return DashboardRead(period=PeriodSummary(id=period.id, name=period.name), departments=rows)

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.disciplines.schemas import DisciplineCreate, DisciplineRead
 from app.modules.disciplines.service import DisciplineService
 from app.modules.users.dependencies import get_current_user
@@ -51,12 +52,12 @@ async def delete(
     await DisciplineService(session).delete(discipline_id, actor)
 
 
-@router.get("", response_model=list[DisciplineRead])
+@router.get("", response_model=PaginatedResponse[DisciplineRead])
 async def list_entities(
     service: Annotated[DisciplineService, Depends(get_service)],
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-) -> list[DisciplineRead]:
+) -> PaginatedResponse[DisciplineRead]:
     return await service.list_disciplines(offset=offset, limit=limit)
 
 

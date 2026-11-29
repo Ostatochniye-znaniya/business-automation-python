@@ -54,35 +54,35 @@ async def test_audit_returns_events_newest_first(client, audit_context):
     response = await client.get("/api/administration/audit")
 
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == [3, 2, 1]
+    assert [item["id"] for item in response.json()["items"]] == [3, 2, 1]
 
 
 async def test_audit_filters_by_action(client, audit_context):
     response = await client.get("/api/administration/audit?action=period.delete")
 
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == [2]
+    assert [item["id"] for item in response.json()["items"]] == [2]
 
 
 async def test_audit_filters_by_actor(client, audit_context):
     response = await client.get("/api/administration/audit?actor_id=2")
 
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == [3]
+    assert [item["id"] for item in response.json()["items"]] == [3]
 
 
 async def test_audit_filters_by_date_range(client, audit_context):
     response = await client.get("/api/administration/audit?date_from=2026-11-02&date_to=2026-11-03")
 
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == [3, 2]
+    assert [item["id"] for item in response.json()["items"]] == [3, 2]
 
 
 async def test_audit_filters_until_one_day(client, audit_context):
     response = await client.get("/api/administration/audit?date_to=2026-11-01")
 
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == [1]
+    assert [item["id"] for item in response.json()["items"]] == [1]
 
 
 async def test_audit_rejects_reversed_date_range(client, audit_context):
@@ -97,7 +97,7 @@ async def test_audit_combines_filters(client, audit_context):
     )
 
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == [1]
+    assert [item["id"] for item in response.json()["items"]] == [1]
 
 
 async def test_teacher_cannot_read_audit(client, audit_context):

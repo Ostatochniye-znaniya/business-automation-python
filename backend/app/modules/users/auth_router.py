@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, Response
+from fastapi import APIRouter, Cookie, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -20,8 +20,15 @@ async def dev_users(session: Session, settings: Config):
 
 
 @router.post("/dev-login", response_model=UserRead)
-async def dev_login(data: DevelopmentLogin, response: Response, session: Session, settings: Config):
-    user, token = await AuthService(session).login(data.user_id, settings)
+async def dev_login(
+    data: DevelopmentLogin,
+    response: Response,
+    request: Request,
+    session: Session,
+    settings: Config,
+):
+    client_ip = request.client.host if request.client else "unknown"
+    user, token = await AuthService(session).login(data.user_id, settings, client_ip)
     response.set_cookie("dev_session", token, httponly=True, samesite="strict", max_age=8 * 3600)
     return user
 

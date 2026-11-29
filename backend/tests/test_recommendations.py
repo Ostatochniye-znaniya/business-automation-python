@@ -88,16 +88,16 @@ async def test_save_remove_restore_and_author_history(client, recommendations_ca
     assert record["version"] == 1 and record["changed_by_id"] == 2
     assert record["changed_by_name"] == "ЛПР"
     assert record["changed_at"].endswith("Z")
-    assert len((await client.get("/api/recommendations?period_id=1")).json()) == 1
-    overview = (await client.get("/api/groups/testing-overview")).json()[0]
+    assert len((await client.get("/api/recommendations?period_id=1")).json()["items"]) == 1
+    overview = (await client.get("/api/groups/testing-overview")).json()["items"][0]
     assert overview["recommendations"][0]["recommended"] is True
     assert 1 in overview["enrolled_period_ids"]
     # An unchanged save does not create another history event.
     assert (await save(client, change(version=1))).json()[0]["version"] == 1
     assert (await save(client, change(recommended=False, version=1))).status_code == 200
-    assert (await client.get("/api/recommendations?period_id=1")).json() == []
+    assert (await client.get("/api/recommendations?period_id=1")).json()["items"] == []
     assert (await save(client, change(version=2))).json()[0]["version"] == 3
-    history = (await client.get("/api/recommendations/history?group_id=1")).json()
+    history = (await client.get("/api/recommendations/history?group_id=1")).json()["items"]
     assert [event["recommended"] for event in history] == [True, False, True]
     assert [event["version"] for event in history] == [3, 2, 1]
     assert all(event["changed_by_id"] == 2 for event in history)
@@ -108,10 +108,10 @@ async def test_batch_preserves_other_groups_and_periods(client, recommendations_
     assert (await save(client, change(recommended=False, version=1))).status_code == 200
     assert [
         record["group_id"]
-        for record in (await client.get("/api/recommendations?period_id=1")).json()
+        for record in (await client.get("/api/recommendations?period_id=1")).json()["items"]
     ] == [2]
-    assert len((await client.get("/api/recommendations?period_id=2")).json()) == 1
-    assert len((await client.get("/api/recommendations?limit=1&offset=1")).json()) == 1
+    assert len((await client.get("/api/recommendations?period_id=2")).json()["items"]) == 1
+    assert len((await client.get("/api/recommendations?limit=1&offset=1")).json()["items"]) == 1
     assert (await client.get("/api/recommendations/history?group_id=999")).status_code == 404
 
 
@@ -119,7 +119,7 @@ async def test_stale_version_returns_conflict_without_overwriting(client, recomm
     await save(client, change())
     response = await save(client, change(recommended=False))
     assert response.status_code == 409
-    assert (await client.get("/api/recommendations")).json()[0]["recommended"] is True
+    assert (await client.get("/api/recommendations")).json()["items"][0]["recommended"] is True
     assert (
         await recommendations_catalog.scalar(
             select(func.count()).select_from(RecommendationHistory)
@@ -146,7 +146,7 @@ async def test_invalid_batch_is_rolled_back_as_a_whole(client, recommendations_c
 @pytest.mark.parametrize("period", [3, 4])
 async def test_closed_and_expired_periods_are_read_only(client, recommendations_catalog, period):
     assert (await save(client, change(period=period))).status_code == 409
-    assert (await client.get("/api/recommendations")).json() == []
+    assert (await client.get("/api/recommendations")).json()["items"] == []
 
 
 @pytest.mark.parametrize("user, expected", [(1, 200), (2, 200), (3, 403), (4, 403)])

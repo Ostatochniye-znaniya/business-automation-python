@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.students.models import Student
 from app.modules.students.schemas import StudentCreate, StudentRead, StudentUpdate
 from app.modules.students.service import StudentService
@@ -16,13 +17,13 @@ def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> St
     return StudentService(session)
 
 
-@router.get("", response_model=list[StudentRead])
+@router.get("", response_model=PaginatedResponse[StudentRead])
 async def list_students(
     service: Annotated[StudentService, Depends(get_service)],
     group_id: Annotated[int | None, Query(gt=0)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-) -> list[Student]:
+) -> PaginatedResponse[StudentRead]:
     """Return students, optionally filtered by study group."""
     return await service.list_students(group_id=group_id, offset=offset, limit=limit)
 

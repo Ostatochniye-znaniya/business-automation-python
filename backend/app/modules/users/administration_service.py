@@ -1,10 +1,12 @@
 from datetime import UTC, date, datetime, time
 
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import UserRole
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.paginated import PaginatedResponse, paginate
 from app.core.permissions import MANAGERS, audit, require_role
 from app.modules.departments.models import Department
 from app.modules.users.models import AccessRequest, AuditEvent, ImportLog, User
@@ -19,18 +21,37 @@ from app.modules.users.schemas import (
 ROLE_CHANGE_ACTION = "user.role_change"
 
 
+class AuditEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    actor_id: int
+    action: str
+    entity_id: int | None
+    details: dict
+    created_at: datetime
+
+
+class ImportLogRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    started_at: datetime
+    finished_at: datetime | None
+    status: str
+    records_processed: int
+    errors: list
+
+
 async def current_user(actor: UserRead):
     return actor
 
 
-async def users(session: AsyncSession, actor: UserRead, offset: int = 0, limit: int = 100):
+async def users(session: AsyncSession, actor: UserRead, offset: int = 0, limit: int = 100) -> PaginatedResponse:
     require_role(actor, MANAGERS)
-    return list(
-        (
-            await session.scalars(
-                select(User).order_by(User.full_name, User.id).offset(max(0, offset)).limit(limit)
-            )
-        ).all()
+    return await paginate(
+        session,
+        select(User).order_by(User.full_name, User.id),
+        offset=offset,
+        limit=limit,
     )
 
 
@@ -148,17 +169,13 @@ async def request_access(data: AccessRequestCreate, session: AsyncSession, actor
 
 async def access_requests(
     session: AsyncSession, actor: UserRead, offset: int = 0, limit: int = 100
-):
+) -> PaginatedResponse:
     require_role(actor, MANAGERS)
-    return list(
-        (
-            await session.scalars(
-                select(AccessRequest)
-                .order_by(AccessRequest.id.desc())
-                .offset(max(0, offset))
-                .limit(limit)
-            )
-        ).all()
+    return await paginate(
+        session,
+        select(AccessRequest).order_by(AccessRequest.id.desc()),
+        offset=offset,
+        limit=limit,
     )
 
 
@@ -201,7 +218,7 @@ async def audit_events(
     actor_id: int | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-):
+) -> PaginatedResponse:
     require_role(actor, MANAGERS)
     if date_from is not None and date_to is not None and date_from > date_to:
         raise ValidationError("Начало диапазона не может быть позже окончания")
@@ -216,17 +233,30 @@ async def audit_events(
     if date_to is not None:
         query = query.where(AuditEvent.created_at <= datetime.combine(date_to, time.max))
 
-    return list(
-        (
-            await session.scalars(
-                query.order_by(AuditEvent.id.desc()).offset(max(0, offset)).limit(limit)
-            )
-        ).all()
+    page = await paginate(
+        session,
+        query.order_by(AuditEvent.id.desc()),
+        offset=offset,
+        limit=limit,
+    )
+    return PaginatedResponse(
+        items=[AuditEventRead.model_validate(e) for e in page.items],
+        total=page.total,
+        offset=page.offset,
+        limit=page.limit,
     )
 
 
-async def import_logs(session: AsyncSession, actor: UserRead):
+async def import_logs(session: AsyncSession, actor: UserRead) -> PaginatedResponse:
     require_role(actor, MANAGERS)
-    return list(
-        (await session.scalars(select(ImportLog).order_by(ImportLog.id.desc()).limit(100))).all()
+    page = await paginate(
+        session,
+        select(ImportLog).order_by(ImportLog.id.desc()),
+        limit=100,
+    )
+    return PaginatedResponse(
+        items=[ImportLogRead.model_validate(e) for e in page.items],
+        total=page.total,
+        offset=page.offset,
+        limit=page.limit,
     )

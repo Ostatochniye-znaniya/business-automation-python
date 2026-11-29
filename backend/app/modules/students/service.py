@@ -1,6 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.exceptions import NotFoundError
 from app.modules.students.models import Student
 from app.modules.students.schemas import StudentCreate, StudentUpdate
@@ -33,12 +34,15 @@ class StudentService:
 
     async def list_students(
         self, group_id: int | None = None, offset: int = 0, limit: int = 100
-    ) -> list[Student]:
-        statement = select(Student)
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        statement = select(Student).order_by(Student.full_name, Student.id)
         if group_id is not None:
             statement = statement.where(Student.group_id == group_id)
-        statement = statement.order_by(Student.full_name, Student.id).offset(offset).limit(limit)
-        return list((await self.session.scalars(statement)).all())
+        return await paginate(
+            self.session, statement, offset=offset, limit=limit
+        )
 
     async def create_student(self, data: StudentCreate) -> Student:
         from app.modules.groups.service import GroupService

@@ -10,6 +10,7 @@ from app.core.exceptions import (
     FeatureNotImplementedError,
     ForbiddenError,
     NotFoundError,
+    TooManyRequestsError,
     ValidationError,
 )
 
@@ -28,6 +29,7 @@ async def application_error_handler(request: Request, exc: ApplicationError) -> 
         ForbiddenError: 403,
         ValidationError: 422,
         FeatureNotImplementedError: 501,
+        TooManyRequestsError: 429,
     }
     status = next((code for kind, code in codes.items() if isinstance(exc, kind)), 400)
     logger.warning("Application error: %s %s status=%s", request.method, request.url.path, status)

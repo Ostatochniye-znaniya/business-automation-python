@@ -96,13 +96,13 @@ async def test_group_filters_use_enrollment_without_requiring_tests(
 ):
     response = await client.get(f"/api/groups?{query}")
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == expected
+    assert [item["id"] for item in response.json()["items"]] == expected
 
 
 async def test_programs_are_scoped_to_faculty(client, group_catalog):
     response = await client.get("/api/programs?faculty_id=1")
     assert response.status_code == 200
-    assert [program["id"] for program in response.json()] == [1]
+    assert [program["id"] for program in response.json()["items"]] == [1]
 
 
 @pytest.mark.parametrize("query", ["semester=3", "faculty_id=-1", "academic_year=wrong"])
@@ -136,7 +136,7 @@ async def test_testing_overview_is_scoped_and_includes_empty_groups(client, grou
     await group_catalog.commit()
     response = await client.get("/api/groups/testing-overview?faculty_id=1")
     assert response.status_code == 200
-    rows = response.json()
+    rows = response.json()["items"]
     assert [row["id"] for row in rows] == [1, 3]
     assert rows[1]["testings"] == []
     assert [test["status"] for test in rows[0]["testings"]] == [
@@ -145,8 +145,8 @@ async def test_testing_overview_is_scoped_and_includes_empty_groups(client, grou
         "PLANNED",
     ]
     assert rows[0]["testings"][0]["discipline_name"] == "Базы данных"
-    assert (await client.get("/api/groups/testing-overview?offset=1&limit=1")).json()[0]["id"] == 2
-    assert (await client.get("/api/groups/testing-overview?faculty_id=999")).json() == []
+    assert (await client.get("/api/groups/testing-overview?offset=1&limit=1")).json()["items"][0]["id"] == 2
+    assert (await client.get("/api/groups/testing-overview?faculty_id=999")).json()["items"] == []
 
 
 async def test_create_testing_enrolls_group_and_requires_planned_status(client, group_catalog):
@@ -170,7 +170,7 @@ async def test_create_testing_enrolls_group_and_requires_planned_status(client, 
         await client.post("/api/testing", json={**payload, "status": "COMPLETED"})
     ).status_code == 422
     await client.post("/api/testing", json=payload)
-    groups = (await client.get("/api/groups?academic_year=2025/2026&semester=2")).json()
+    groups = (await client.get("/api/groups?academic_year=2025/2026&semester=2")).json()["items"]
     assert [row["id"] for row in groups] == [1, 2, 3]
     response = await client.post("/api/testing", json={**payload, "group_id": 999})
     assert response.status_code == 404

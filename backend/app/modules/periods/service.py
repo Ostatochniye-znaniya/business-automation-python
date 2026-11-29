@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import TestingPeriodStatus
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.paginated import PaginatedResponse
 from app.core.time import moscow_today
 from app.modules.groups.models import GroupPeriod
 from app.modules.groups.recommendation_models import GroupRecommendation
@@ -36,14 +37,17 @@ class PeriodService:
             raise ConflictError("Редактирование периода закрыто: обратитесь к ЛПР")
         return period
 
-    async def list_periods(self, offset: int = 0, limit: int = 100) -> list[TestingPeriod]:
-        statement = (
-            select(TestingPeriod)
-            .order_by(TestingPeriod.start_date.desc(), TestingPeriod.id.desc())
-            .offset(offset)
-            .limit(limit)
+    async def list_periods(self, offset: int = 0, limit: int = 100) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session,
+            select(TestingPeriod).order_by(
+                TestingPeriod.start_date.desc(), TestingPeriod.id.desc()
+            ),
+            offset=offset,
+            limit=limit,
         )
-        return list((await self.session.scalars(statement)).all())
 
     async def create_period(self, data: TestingPeriodCreate, actor) -> TestingPeriod:
         from app.core.permissions import MANAGERS, require_role

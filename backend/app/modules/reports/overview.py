@@ -3,6 +3,7 @@
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.enums import DepartmentType, KnowledgeTestStatus, UserRole
 from app.core.permissions import MANAGERS, PLANNERS, require_role
 from app.modules.departments.service import DepartmentService
@@ -34,7 +35,9 @@ class ReportOverviewService:
         paper_status: str | None = None,
         offset: int = 0,
         limit: int = 100,
-    ) -> list[ReportOverview]:
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
         require_role(actor, PLANNERS | {UserRole.DEPARTMENT_HEAD, UserRole.TEACHER})
         departments = DepartmentService(self.session)
         query = (
@@ -82,11 +85,16 @@ class ReportOverviewService:
         records = (
             await self.session.execute(query.order_by(KnowledgeTest.id).offset(offset).limit(limit))
         ).all()
+        total = (
+            await self.session.scalar(
+                select(func.count()).select_from(query.order_by(None).subquery())
+            )
+        ) or 0
         totals = await StudentService(self.session).count_by_groups({row[2].id for row in records})
         participants = await ResultService(self.session).participation_counts(
             {row[0].id for row in records}
         )
-        units = {unit.id: unit for unit in await departments.list_departments(limit=100000)}
+        units = {unit.id: unit for unit in (await departments.list_departments(limit=100000)).items}
 
         def faculty_of(group, program):
             current = units.get(group.department_id)
@@ -137,4 +145,4 @@ class ReportOverviewService:
                     at_least_half_participated=total > 0 and 2 * participated >= total,
                 )
             )
-        return rows
+        return PaginatedResponse(items=rows, total=total, offset=offset, limit=limit)

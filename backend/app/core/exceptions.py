@@ -20,3 +20,7 @@ class ValidationError(ApplicationError):
 
 class FeatureNotImplementedError(ApplicationError):
     """Requirements for this use case are not agreed yet."""
+
+
+class TooManyRequestsError(ApplicationError):
+    """Client exceeded rate limit."""

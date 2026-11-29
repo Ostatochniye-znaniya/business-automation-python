@@ -3,9 +3,10 @@ import io
 import logging
 from datetime import UTC, date, datetime
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.enums import TestingPeriodStatus, UserRole
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.modules.departments.models import Department
@@ -34,7 +35,7 @@ class RecommendationService:
         group_id: int | None = None,
         offset: int = 0,
         limit: int = 100,
-    ) -> list[RecommendationRead]:
+    ) -> PaginatedResponse:
         statement = (
             select(GroupRecommendation, User.full_name)
             .join(User, User.id == GroupRecommendation.changed_by_id)
@@ -44,12 +45,21 @@ class RecommendationService:
             statement = statement.where(GroupRecommendation.period_id == period_id)
         if group_id is not None:
             statement = statement.where(GroupRecommendation.group_id == group_id)
-        records = (
-            await self.session.execute(
-                statement.order_by(GroupRecommendation.id).offset(offset).limit(limit)
+        statement = statement.order_by(GroupRecommendation.id)
+        total = (
+            await self.session.scalar(
+                select(func.count()).select_from(statement.order_by(None).subquery())
             )
+        ) or 0
+        records = (
+            await self.session.execute(statement.offset(offset).limit(limit))
         ).all()
-        return [self.read(record, name) for record, name in records]
+        return PaginatedResponse(
+            items=[self.read(record, name) for record, name in records],
+            total=total,
+            offset=offset,
+            limit=limit,
+        )
 
     @staticmethod
     def read(record: GroupRecommendation, name: str) -> RecommendationRead:
@@ -171,7 +181,7 @@ class RecommendationService:
 
     async def history(
         self, group_id: int, period_id: int | None = None, offset: int = 0, limit: int = 100
-    ) -> list[RecommendationHistoryRead]:
+    ) -> PaginatedResponse:
         if await self.session.get(StudyGroup, group_id) is None:
             raise NotFoundError("Группа не найдена")
         statement = (
@@ -186,25 +196,34 @@ class RecommendationService:
         )
         if period_id is not None:
             statement = statement.where(GroupRecommendation.period_id == period_id)
+        statement = statement.order_by(RecommendationHistory.id.desc())
+        total = (
+            await self.session.scalar(
+                select(func.count()).select_from(statement.order_by(None).subquery())
+            )
+        ) or 0
         records = (
-            await self.session.execute(
-                statement.order_by(RecommendationHistory.id.desc()).offset(offset).limit(limit)
-            )
+            await self.session.execute(statement.offset(offset).limit(limit))
         ).all()
-        return [
-            RecommendationHistoryRead(
-                id=event.id,
-                group_id=record.group_id,
-                period_id=record.period_id,
-                recommended=event.recommended,
-                version=event.version,
-                changed_by_id=event.changed_by_id,
-                changed_by_name=name,
-                changed_at=event.changed_at,
-                period_name=period_name,
-            )
-            for event, record, name, period_name in records
-        ]
+        return PaginatedResponse(
+            items=[
+                RecommendationHistoryRead(
+                    id=event.id,
+                    group_id=record.group_id,
+                    period_id=record.period_id,
+                    recommended=event.recommended,
+                    version=event.version,
+                    changed_by_id=event.changed_by_id,
+                    changed_by_name=name,
+                    changed_at=event.changed_at,
+                    period_name=period_name,
+                )
+                for event, record, name, period_name in records
+            ],
+            total=total,
+            offset=offset,
+            limit=limit,
+        )
 
     async def export(
         self, period_id: int, faculty_id: int | None = None, study_program_id: int | None = None

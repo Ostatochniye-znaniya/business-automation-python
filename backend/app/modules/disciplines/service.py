@@ -2,6 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.exceptions import ConflictError, NotFoundError
 from app.modules.disciplines.models import Discipline
 from app.modules.disciplines.schemas import DashboardStatistics, DisciplineCreate
@@ -61,9 +62,14 @@ class DisciplineService:
             raise NotFoundError("Discipline not found")
         return entity
 
-    async def list_disciplines(self, offset: int = 0, limit: int = 100) -> list[Discipline]:
-        return list(
-            (await self.session.scalars(select(Discipline).offset(offset).limit(limit))).all()
+    async def list_disciplines(self, offset: int = 0, limit: int = 100) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session,
+            select(Discipline).order_by(Discipline.id),
+            offset=offset,
+            limit=limit,
         )
 
     async def get_dashboard_statistics(

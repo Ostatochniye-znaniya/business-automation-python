@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.periods.closure import PeriodClosureService
 from app.modules.periods.models import TestingPeriod
 from app.modules.periods.schemas import (
@@ -63,12 +64,12 @@ def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> Pe
     return PeriodService(session)
 
 
-@router.get("", response_model=list[TestingPeriodRead])
+@router.get("", response_model=PaginatedResponse[TestingPeriodRead])
 async def list_periods(
     service: Annotated[PeriodService, Depends(get_service)],
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-) -> list[TestingPeriod]:
+) -> PaginatedResponse[TestingPeriodRead]:
     """Return testing periods, newest start date first."""
     return await service.list_periods(offset=offset, limit=limit)
 

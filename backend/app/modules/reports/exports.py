@@ -27,18 +27,21 @@ class ExportService:
         await PeriodService(self.session).get_by_id(period_id)
         rows = []
         offset = 0
-        while tests := await TestingService(self.session).list_by_period(period_id, offset, 100):
-            for test in tests:
+        while True:
+            page = await TestingService(self.session).list_by_period(period_id, offset, 100)
+            if not page.items:
+                break
+            for test in page.items:
                 if test.status == KnowledgeTestStatus.CANCELLED:
                     continue
                 context = await self.context(test)
                 results = await ResultService(self.session).get_by_test(test.id, limit=100000)
                 reports = await ReportService(self.session).get_by_test(test.id)
-                report = reports[0] if reports else None
+                report = reports.items[0] if reports.items else None
                 total_students = (
                     await StudentService(self.session).count_by_groups({test.group_id})
                 ).get(test.group_id, 0)
-                participated = sum(r.participation_status == "PASSED" for r in results)
+                participated = sum(r.participation_status == "PASSED" for r in results.items)
                 period = await PeriodService(self.session).get_by_id(period_id)
                 rows.append(
                     [
@@ -47,10 +50,10 @@ class ExportService:
                         context["discipline"],
                         context["teacher"],
                         test.status,
-                        len(results),
-                        sum(r.participation_status == "PASSED" for r in results),
-                        sum(r.participation_status == "ABSENT" for r in results),
-                        sum(r.participation_status == "NOT_ADMITTED" for r in results),
+                        len(results.items),
+                        sum(r.participation_status == "PASSED" for r in results.items),
+                        sum(r.participation_status == "ABSENT" for r in results.items),
+                        sum(r.participation_status == "NOT_ADMITTED" for r in results.items),
                         report.electronic_status if report else "MISSING",
                         (report.paper_status if report else "MISSING")
                         if period.paper_reports_required
@@ -60,7 +63,7 @@ class ExportService:
                         total_students > 0 and 2 * participated >= total_students,
                     ]
                 )
-            offset += len(tests)
+            offset += len(page.items)
         return csv_bytes(
             [
                 "Группа",
@@ -128,7 +131,7 @@ class ExportService:
             "faculty": faculty.name if faculty else "",
             "teacher": teacher.full_name if teacher else "",
             "department": department.name if department else "",
-            "previous_teacher": reports[0].previous_teacher_name if reports else None,
+            "previous_teacher": reports.items[0].previous_teacher_name if reports.items else None,
             "chair_head": await UserService(self.session).head_name(
                 discipline.department_id, UserRole.CHAIR_HEAD
             ),
@@ -144,7 +147,7 @@ class ExportService:
         context = await self.context(test)
         results = await ResultService(self.session).get_by_test(test_id, limit=100000)
         rows = []
-        for result in results:
+        for result in results.items:
             student = await StudentService(self.session).get_by_id(result.student_id)
             rows.append(
                 {
@@ -157,7 +160,7 @@ class ExportService:
         rows.sort(key=lambda row: row["student"])
         if template:
             students = await StudentService(self.session).list_students(test.group_id, limit=100000)
-            rows = [{"student": student.full_name} for student in students]
+            rows = [{"student": student.full_name} for student in students.items]
             rows.sort(key=lambda row: row["student"])
         from starlette.concurrency import run_in_threadpool
 
@@ -173,8 +176,11 @@ class ExportService:
         period = await PeriodService(self.session).get_by_id(period_id)
         rows = []
         offset = 0
-        while tests := await TestingService(self.session).list_by_period(period_id, offset, 100):
-            for test in tests:
+        while True:
+            page = await TestingService(self.session).list_by_period(period_id, offset, 100)
+            if not page.items:
+                break
+            for test in page.items:
                 if (
                     test.status == KnowledgeTestStatus.CANCELLED
                     or test.agreement_status != "AGREED"
@@ -207,7 +213,7 @@ class ExportService:
                         test.room or "",
                     ]
                 )
-            offset += len(tests)
+            offset += len(page.items)
         rows.sort(key=lambda row: (row[1], row[6]))
         for index, row in enumerate(rows, 1):
             row[0] = str(index)

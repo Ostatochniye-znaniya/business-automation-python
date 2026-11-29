@@ -1,5 +1,6 @@
 from datetime import UTC
 
+from app.core.paginated import PaginatedResponse
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,7 +30,8 @@ class TestingWorkflow:
 
     async def list_tests(
         self, period_id: int, actor: UserRead, offset: int = 0, limit: int = 100
-    ) -> list[KnowledgeTest]:
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
         from app.modules.departments.service import DepartmentService
 
         require_role(actor, PLANNERS | {UserRole.TEACHER, UserRole.DEPARTMENT_HEAD})
@@ -51,12 +53,11 @@ class TestingWorkflow:
                     else group_scope | Discipline.department_id.in_(ids)
                 )
             )
-        return list(
-            (
-                await self.session.scalars(
-                    query.order_by(KnowledgeTest.id).offset(offset).limit(limit)
-                )
-            ).all()
+        return await paginate(
+            self.session,
+            query.order_by(KnowledgeTest.id),
+            offset=offset,
+            limit=limit,
         )
 
     async def get_test(

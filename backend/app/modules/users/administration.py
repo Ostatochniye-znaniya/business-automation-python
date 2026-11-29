@@ -15,6 +15,8 @@ from app.modules.users.schemas import (
     UserRead,
 )
 
+from app.core.paginated import PaginatedResponse
+
 router = APIRouter(prefix="/administration", tags=["administration"])
 Session = Annotated[AsyncSession, Depends(get_db_session)]
 Actor = Annotated[UserRead, Depends(get_current_user)]
@@ -25,13 +27,13 @@ async def current_user(actor: Actor):
     return await administration_service.current_user(actor)
 
 
-@router.get("/users", response_model=list[UserRead])
+@router.get("/users", response_model=PaginatedResponse[UserRead])
 async def users(
     session: Session,
     actor: Actor,
     offset: int = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-):
+) -> PaginatedResponse[UserRead]:
     return await administration_service.users(session, actor, offset, limit)
 
 
@@ -66,13 +68,13 @@ async def request_access(data: AccessRequestCreate, session: Session, actor: Act
     return await administration_service.request_access(data, session, actor)
 
 
-@router.get("/access-requests")
+@router.get("/access-requests", response_model=PaginatedResponse)
 async def access_requests(
     session: Session,
     actor: Actor,
     offset: int = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-):
+) -> PaginatedResponse:
     return await administration_service.access_requests(session, actor, offset, limit)
 
 
@@ -81,7 +83,7 @@ async def decide_access(request_id: int, data: AccessDecision, session: Session,
     return await administration_service.decide_access(request_id, data, session, actor)
 
 
-@router.get("/audit")
+@router.get("/audit", response_model=PaginatedResponse)
 async def audit_events(
     session: Session,
     actor: Actor,
@@ -91,7 +93,7 @@ async def audit_events(
     date_to: date | None = None,
     offset: int = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-):
+) -> PaginatedResponse:
     return await administration_service.audit_events(
         session,
         actor,
@@ -104,8 +106,8 @@ async def audit_events(
     )
 
 
-@router.get("/imports")
-async def import_logs(session: Session, actor: Actor):
+@router.get("/imports", response_model=PaginatedResponse)
+async def import_logs(session: Session, actor: Actor) -> PaginatedResponse:
     return await administration_service.import_logs(session, actor)
 
 

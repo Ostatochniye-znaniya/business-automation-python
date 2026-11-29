@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.departments.schemas import DepartmentRead
 from app.modules.departments.service import DepartmentService
 
@@ -14,12 +15,12 @@ def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> De
     return DepartmentService(session)
 
 
-@router.get("", response_model=list[DepartmentRead])
+@router.get("", response_model=PaginatedResponse[DepartmentRead])
 async def list_entities(
     service: Annotated[DepartmentService, Depends(get_service)],
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-) -> list[DepartmentRead]:
+) -> PaginatedResponse[DepartmentRead]:
     return await service.list_departments(offset=offset, limit=limit)
 
 

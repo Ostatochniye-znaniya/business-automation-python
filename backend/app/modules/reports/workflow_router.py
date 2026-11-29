@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, UploadFile
 from fastapi.responses import FileResponse
+from app.core.paginated import PaginatedResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -28,7 +29,7 @@ async def delete_report(report_id: int, session: Session, actor: Actor):
     await ReportService(session).delete(report_id, actor)
 
 
-@router.get("", response_model=list[ReportRead])
+@router.get("", response_model=PaginatedResponse[ReportRead])
 async def review_queue(
     session: Session,
     actor: Actor,

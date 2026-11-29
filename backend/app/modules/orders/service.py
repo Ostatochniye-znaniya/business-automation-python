@@ -2,6 +2,7 @@ from pydantic import ValidationError as SchemaValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.permissions import MANAGERS, audit, require_role
 from app.modules.orders.models import Order
@@ -14,13 +15,14 @@ class OrderService:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def list_orders(self, offset: int = 0, limit: int = 100) -> list[Order]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(Order).order_by(Order.id.desc()).offset(offset).limit(limit)
-                )
-            ).all()
+    async def list_orders(self, offset: int = 0, limit: int = 100) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session,
+            select(Order).order_by(Order.id.desc()),
+            offset=offset,
+            limit=limit,
         )
 
     async def get_by_id(self, order_id: int) -> Order:

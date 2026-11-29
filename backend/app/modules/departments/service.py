@@ -1,6 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.exceptions import NotFoundError
 from app.modules.departments.models import Department
 
@@ -15,9 +16,14 @@ class DepartmentService:
             raise NotFoundError("Department not found")
         return entity
 
-    async def list_departments(self, offset: int = 0, limit: int = 100) -> list[Department]:
-        return list(
-            (await self.session.scalars(select(Department).offset(offset).limit(limit))).all()
+    async def list_departments(self, offset: int = 0, limit: int = 100) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session,
+            select(Department).order_by(Department.id),
+            offset=offset,
+            limit=limit,
         )
 
     async def subtree_ids(self, department_id: int | None) -> set[int]:

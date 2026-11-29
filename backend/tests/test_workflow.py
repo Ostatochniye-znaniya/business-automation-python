@@ -115,7 +115,7 @@ async def test_admin_checks_search_filters_and_pagination(client, workflow):
     assert row["scheduled_at"] is None
     assert row["electronic_status"] == "MISSING"
     assert row["stage"] == "Ожидает назначения преподавателя"
-    assert (await client.get(url, params={"search": "%"})).json() == {"items": [], "total": 0}
+    assert (await client.get(url, params={"search": "%"})).json() == {"items": [], "total": 0, "offset": 0, "limit": 20}
 
 
 async def test_admin_checks_filter_agreement_and_electronic_report_before_pagination(
@@ -243,7 +243,7 @@ async def prepare_agreed_test(client, context):
         json={"group_id": 1, "period_id": 1, "participates": True, "discipline_ids": [1, 2]},
     )
     assert response.status_code == 200, response.text
-    tests = (await client.get("/api/testing?period_id=1")).json()
+    tests = (await client.get("/api/testing?period_id=1")).json()["items"]
     identifier = tests[0]["id"]
     response = await client.put(
         f"/api/workflow/testing/{identifier}/assignment",
@@ -574,7 +574,7 @@ async def test_foreign_department_assignment_and_teacher_ownership(client, workf
             json={"group_id": 1, "period_id": 1, "participates": True, "discipline_ids": [1, 2]},
         )
     ).status_code == 200
-    tests = (await client.get("/api/testing?period_id=1")).json()
+    tests = (await client.get("/api/testing?period_id=1")).json()["items"]
     identifier = next(row["id"] for row in tests if row["discipline_id"] == 2)
     assignment = {
         "teacher_id": 6,
@@ -710,7 +710,7 @@ async def test_orders_are_persisted_and_published_orders_immutable(client, workf
     assert document.status_code == 200, document.text
     assert document.content.startswith(b"%PDF")
     assert (await client.put(f"/api/orders/{identifier}", json=payload)).status_code == 409
-    assert any(row["id"] == identifier for row in (await client.get("/api/orders")).json())
+    assert any(row["id"] == identifier for row in (await client.get("/api/orders")).json()["items"])
 
 
 async def test_order_date_validation_and_paper_policy(client, workflow):
@@ -953,7 +953,7 @@ async def test_import_is_atomic_and_preserves_existing_roles(client, workflow):
     )
     assert response.status_code == 200, response.text
     assert response.json()["records_processed"] == 1
-    records = (await client.get("/api/administration/users")).json()
+    records = (await client.get("/api/administration/users")).json()["items"]
     user = next(row for row in records if row["external_id"] == "new-1")
     assert user["role"] == "GUEST"
     broken = "external_id;full_name;department_id\nnew-2;Сотрудник;999\n".encode()
@@ -961,9 +961,9 @@ async def test_import_is_atomic_and_preserves_existing_roles(client, workflow):
         "/api/administration/imports/employees", files={"file": ("staff.csv", broken)}
     )
     assert response.status_code == 422, response.text
-    records = (await client.get("/api/administration/users")).json()
+    records = (await client.get("/api/administration/users")).json()["items"]
     assert not any(row["external_id"] == "new-2" for row in records)
-    logs = (await client.get("/api/administration/imports")).json()
+    logs = (await client.get("/api/administration/imports")).json()["items"]
     assert logs[0]["status"] == "FAILED"
 
 
@@ -1042,7 +1042,7 @@ async def test_report_participation_threshold_uses_the_whole_roster(client, work
     await session.commit()
     row = next(
         row
-        for row in (await client.get("/api/reports/overview?period_id=1")).json()
+        for row in (await client.get("/api/reports/overview?period_id=1")).json()["items"]
         if row["knowledge_test_id"] == identifier
     )
     assert (
@@ -1074,7 +1074,7 @@ async def test_report_participation_threshold_uses_the_whole_roster(client, work
         ).status_code == 200
     row = next(
         row
-        for row in (await client.get("/api/reports/overview?period_id=1")).json()
+        for row in (await client.get("/api/reports/overview?period_id=1")).json()["items"]
         if row["knowledge_test_id"] == identifier
     )
     assert row["at_least_half_participated"] is True
@@ -1092,7 +1092,7 @@ async def test_report_participation_for_empty_group_is_false(client, workflow):
             json={"group_id": 1, "period_id": 1, "participates": True, "discipline_ids": [1, 2]},
         )
     ).status_code == 200
-    rows = (await client.get("/api/reports/overview")).json()
+    rows = (await client.get("/api/reports/overview")).json()["items"]
     assert len(rows) == 2
     assert all(
         row["total_students"] == 0 and row["at_least_half_participated"] is False for row in rows
@@ -1118,7 +1118,7 @@ async def test_paper_policy_recalculates_existing_reports_and_protects_writes(cl
         await client.patch("/api/periods/1/report-policy", json={"paper_reports_required": False})
     ).status_code == 200
     assert (await client.get(f"/api/reports/{report['id']}")).json()["final_status"] == "COMPLETE"
-    row = (await client.get("/api/reports/overview")).json()[0]
+    row = (await client.get("/api/reports/overview")).json()["items"][0]
     assert row["paper_status"] == "NOT_REQUIRED"
     assert (await client.put(path + "paper", json={"approved": True})).status_code == 409
     assert (
@@ -1149,16 +1149,16 @@ async def test_reports_faculty_scope_and_department_discipline_filters(client, w
     session.add(foreign)
     await session.commit()
     workflow["actor"] = UserRead.model_validate(workflow["users"][0])
-    rows = (await client.get("/api/reports/overview?period_id=1")).json()
+    rows = (await client.get("/api/reports/overview?period_id=1")).json()["items"]
     assert len(rows) == 3
     assert (
-        len((await client.get("/api/reports/overview?department_id=2&discipline_id=1")).json()) == 2
+        len((await client.get("/api/reports/overview?department_id=2&discipline_id=1")).json()["items"]) == 2
     )
-    assert len((await client.get("/api/reports/overview?faculty_id=3")).json()) == 1
+    assert len((await client.get("/api/reports/overview?faculty_id=3")).json()["items"]) == 1
     workflow["actor"] = UserRead.model_validate(dean)
-    rows = (await client.get("/api/reports/overview?period_id=1")).json()
+    rows = (await client.get("/api/reports/overview?period_id=1")).json()["items"]
     assert len(rows) == 2 and all(row["faculty_id"] == 1 for row in rows)
-    assert (await client.get("/api/reports/overview?faculty_id=3")).json() == []
+    assert (await client.get("/api/reports/overview?faculty_id=3")).json()["items"] == []
     assert (await client.get(f"/api/testing/{foreign.id}")).status_code == 403
     assert (await client.get(f"/api/testing/{identifier}")).status_code == 200
 
@@ -1179,7 +1179,7 @@ async def test_dean_can_read_group_linked_to_faculty_only_via_program(client, wo
     await session.commit()
     workflow["actor"] = UserRead.model_validate(dean)
     assert (await client.get(f"/api/testing/{test.id}")).status_code == 200
-    assert len((await client.get("/api/reports/overview")).json()) == 1
+    assert len((await client.get("/api/reports/overview")).json()["items"]) == 1
 
 
 @pytest.mark.parametrize("paper_required", [False, True])

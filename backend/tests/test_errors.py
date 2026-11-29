@@ -6,6 +6,7 @@ from app.core.exceptions import (
     FeatureNotImplementedError,
     ForbiddenError,
     NotFoundError,
+    TooManyRequestsError,
     ValidationError,
 )
 
@@ -19,6 +20,7 @@ from app.core.exceptions import (
         (ForbiddenError, 403),
         (ValidationError, 422),
         (FeatureNotImplementedError, 501),
+        (TooManyRequestsError, 429),
     ],
 )
 async def test_error_response(client, application, error, status):

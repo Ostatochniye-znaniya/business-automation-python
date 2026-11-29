@@ -15,12 +15,14 @@ from app.modules.testing.workflow import TestingWorkflow
 from app.modules.users.dependencies import get_current_user
 from app.modules.users.schemas import UserRead
 
+from app.core.paginated import PaginatedResponse
+
 router = APIRouter(prefix="/workflow", tags=["testing workflow"])
 Session = Annotated[AsyncSession, Depends(get_db_session)]
 Actor = Annotated[UserRead, Depends(get_current_user)]
 
 
-@router.get("/testing", response_model=list[KnowledgeTestRead])
+@router.get("/testing", response_model=PaginatedResponse[KnowledgeTestRead])
 async def visible_tests(
     period_id: int,
     session: Session,

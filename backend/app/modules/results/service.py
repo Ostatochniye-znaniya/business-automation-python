@@ -1,3 +1,4 @@
+from app.core.paginated import PaginatedResponse
 from typing import Any
 
 from pydantic import ValidationError as SchemaValidationError
@@ -64,16 +65,16 @@ class ResultService:
 
     async def get_by_test(
         self, knowledge_test_id: int, offset: int = 0, limit: int = 100
-    ) -> list[TestResult]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(TestResult)
-                    .where(TestResult.knowledge_test_id == knowledge_test_id)
-                    .offset(offset)
-                    .limit(limit)
-                )
-            ).all()
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session,
+            select(TestResult)
+            .where(TestResult.knowledge_test_id == knowledge_test_id)
+            .order_by(TestResult.id),
+            offset=offset,
+            limit=limit,
         )
 
     async def save_result(self, data: TestResultCreate, actor: UserRead) -> TestResult:
@@ -216,7 +217,7 @@ class ResultService:
             ).all()
         )
         results = await self.get_by_test(test_id, limit=100000)
-        if not students or students != {result.student_id for result in results}:
+        if not students or students != {result.student_id for result in results.items}:
             raise ValidationError("Заполните статус участия каждого студента группы")
         test.status = KnowledgeTestStatus.COMPLETED
         audit(self.session, actor, "testing.complete", test.id)

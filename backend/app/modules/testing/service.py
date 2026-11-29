@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.exceptions import NotFoundError
 from app.modules.disciplines.models import Discipline
 from app.modules.groups.models import GroupPeriod, StudyGroup
@@ -59,16 +60,16 @@ class TestingService:
 
     async def list_by_period(
         self, period_id: int, offset: int = 0, limit: int = 100
-    ) -> list[KnowledgeTest]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(KnowledgeTest)
-                    .where(KnowledgeTest.period_id == period_id)
-                    .offset(offset)
-                    .limit(limit)
-                )
-            ).all()
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session,
+            select(KnowledgeTest)
+            .where(KnowledgeTest.period_id == period_id)
+            .order_by(KnowledgeTest.id),
+            offset=offset,
+            limit=limit,
         )
 
     async def create(self, data: KnowledgeTestCreate, actor: UserRead) -> KnowledgeTest:

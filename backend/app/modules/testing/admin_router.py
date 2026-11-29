@@ -1,6 +1,8 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
+
+from app.core.paginated import PaginatedResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import KnowledgeTestStatus
@@ -8,7 +10,6 @@ from app.db.dependencies import get_db_session
 from app.modules.testing.admin_service import AdminCheckService
 from app.modules.testing.schemas import (
     AdminCheckRead,
-    AdminChecksPage,
     AgreementFilter,
     ElectronicReportFilter,
 )
@@ -36,7 +37,7 @@ async def list_checks(
     ] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> AdminChecksPage:
+) -> PaginatedResponse[AdminCheckRead]:
     return await AdminCheckService(session).list_checks(
         actor,
         search=search,

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.orders.schemas import OrderCreate, OrderRead
 from app.modules.orders.service import OrderService
 from app.modules.users.dependencies import get_current_user, require_staff
@@ -14,12 +15,12 @@ Session = Annotated[AsyncSession, Depends(get_db_session)]
 Actor = Annotated[UserRead, Depends(get_current_user)]
 
 
-@router.get("", response_model=list[OrderRead], dependencies=[Depends(require_staff)])
+@router.get("", response_model=PaginatedResponse[OrderRead], dependencies=[Depends(require_staff)])
 async def list_orders(
     session: Session,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-):
+) -> PaginatedResponse[OrderRead]:
     return await OrderService(session).list_orders(offset, limit)
 
 

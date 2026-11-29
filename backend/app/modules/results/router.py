@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.results.schemas import (
     StatementErrorResponse,
     StatementSave,
@@ -59,14 +60,14 @@ def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> Re
     return ResultService(session)
 
 
-@router.get("", response_model=list[TestResultRead])
+@router.get("", response_model=PaginatedResponse[TestResultRead])
 async def list_entities(
     service: Annotated[ResultService, Depends(get_service)],
     actor: Annotated[UserRead, Depends(get_current_user)],
     knowledge_test_id: Annotated[int, Query(gt=0)],
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-) -> list[TestResultRead]:
+) -> PaginatedResponse[TestResultRead]:
     from app.modules.testing.workflow import TestingWorkflow
 
     await TestingWorkflow(service.session).get_test(knowledge_test_id, actor)

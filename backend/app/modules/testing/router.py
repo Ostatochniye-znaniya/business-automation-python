@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.core.paginated import PaginatedResponse
 from app.modules.testing.schemas import KnowledgeTestCreate, KnowledgeTestRead
 from app.modules.testing.service import TestingService
 from app.modules.testing.workflow import TestingWorkflow
@@ -17,14 +18,14 @@ def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> Te
     return TestingService(session)
 
 
-@router.get("", response_model=list[KnowledgeTestRead])
+@router.get("", response_model=PaginatedResponse[KnowledgeTestRead])
 async def list_entities(
     service: Annotated[TestingService, Depends(get_service)],
     actor: Annotated[UserRead, Depends(get_current_user)],
     period_id: Annotated[int, Query(gt=0)],
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-) -> list[KnowledgeTestRead]:
+) -> PaginatedResponse[KnowledgeTestRead]:
     return await TestingWorkflow(service.session).list_tests(period_id, actor, offset, limit)
 
 

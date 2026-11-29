@@ -73,7 +73,7 @@ async def test_demo_includes_current_previous_and_future_periods(
 
     monkeypatch.setattr("app.db.demo.date", FixedDate)
     await seed_demo_data(db_session)
-    periods = (await client.get("/api/periods")).json()
+    periods = (await client.get("/api/periods")).json()["items"]
     assert {period["status"] for period in periods} == {"CLOSED", "OPEN", "DRAFT"}
     current = next(period for period in periods if period["status"] == "OPEN")
     assert (
@@ -82,7 +82,7 @@ async def test_demo_includes_current_previous_and_future_periods(
         <= date.fromisoformat(current["end_date"])
     )
     query = f"academic_year={current['academic_year']}&semester={current['semester']}"
-    groups = (await client.get(f"/api/groups/testing-overview?{query}")).json()
+    groups = (await client.get(f"/api/groups/testing-overview?{query}")).json()["items"]
     assert len(groups) == 6
     assert any(not group["testings"] for group in groups)
     assert {test["status"] for group in groups for test in group["testings"]} == {
@@ -93,8 +93,8 @@ async def test_demo_includes_current_previous_and_future_periods(
     }
     for test in (await db_session.scalars(select(KnowledgeTest))).all():
         assert await db_session.get(GroupPeriod, (test.group_id, test.period_id)) is not None
-    faculties = (await client.get("/api/departments")).json()
-    faculty_groups = (await client.get(f"/api/groups?faculty_id={faculties[0]['id']}")).json()
+    faculties = (await client.get("/api/departments")).json()["items"]
+    faculty_groups = (await client.get(f"/api/groups?faculty_id={faculties[0]['id']}")).json()["items"]
     assert 0 < len(faculty_groups) < len(groups)
     assert (await db_session.scalars(select(StudyGroup))).all()
 

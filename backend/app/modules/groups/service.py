@@ -1,5 +1,6 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.paginated import PaginatedResponse, paginate
 
 from app.core.exceptions import NotFoundError
 from app.modules.disciplines.models import Discipline
@@ -107,14 +108,13 @@ class GroupService:
 
     async def list_programs(
         self, faculty_id: int | None = None, offset: int = 0, limit: int = 100
-    ) -> list[StudyProgram]:
-        statement = select(StudyProgram)
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        statement = select(StudyProgram).order_by(StudyProgram.name, StudyProgram.id)
         if faculty_id is not None:
             statement = statement.where(StudyProgram.faculty_id == faculty_id)
-        statement = (
-            statement.order_by(StudyProgram.name, StudyProgram.id).offset(offset).limit(limit)
-        )
-        return list((await self.session.scalars(statement)).all())
+        return await paginate(self.session, statement, offset=offset, limit=limit)
 
     async def list_groups(
         self,
@@ -125,7 +125,9 @@ class GroupService:
         study_program_id: int | None = None,
         academic_year: str | None = None,
         semester: int | None = None,
-    ) -> list[StudyGroup]:
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
         statement = select(StudyGroup)
         if faculty_id is not None:
             statement = statement.join(StudyProgram).where(StudyProgram.faculty_id == faculty_id)
@@ -142,8 +144,8 @@ class GroupService:
             if semester is not None:
                 membership = membership.where(TestingPeriod.semester == semester)
             statement = statement.where(membership.exists())
-        statement = statement.order_by(StudyGroup.name, StudyGroup.id).offset(offset).limit(limit)
-        return list((await self.session.scalars(statement)).all())
+        statement = statement.order_by(StudyGroup.name, StudyGroup.id)
+        return await paginate(self.session, statement, offset=offset, limit=limit)
 
     async def testing_overview(
         self,
@@ -154,8 +156,10 @@ class GroupService:
         study_program_id: int | None = None,
         academic_year: str | None = None,
         semester: int | None = None,
-    ) -> list[GroupTestingOverview]:
-        groups = await self.list_groups(
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate, PaginatedResponse
+
+        result = await self.list_groups(
             offset=offset,
             limit=limit,
             faculty_id=faculty_id,
@@ -163,8 +167,9 @@ class GroupService:
             academic_year=academic_year,
             semester=semester,
         )
+        groups = result.items
         if not groups:
-            return []
+            return PaginatedResponse(items=[], total=0, offset=offset, limit=limit)
         tests = (
             await self.session.execute(
                 select(KnowledgeTest, Discipline.name)
@@ -205,15 +210,20 @@ class GroupService:
         memberships = {group.id: [] for group in groups}
         for group_id, period_id in membership_rows:
             memberships[group_id].append(period_id)
-        return [
-            GroupTestingOverview(
-                **StudyGroupRead.model_validate(group).model_dump(),
-                testings=by_group[group.id],
-                recommendations=by_recommendation[group.id],
-                enrolled_period_ids=memberships[group.id],
-            )
-            for group in groups
-        ]
+        return PaginatedResponse(
+            items=[
+                GroupTestingOverview(
+                    **StudyGroupRead.model_validate(group).model_dump(),
+                    testings=by_group[group.id],
+                    recommendations=by_recommendation[group.id],
+                    enrolled_period_ids=memberships[group.id],
+                )
+                for group in groups
+            ],
+            total=result.total,
+            offset=offset,
+            limit=limit,
+        )
 
     async def get_dashboard_statistics(
         self, period_id: int, department_id: int

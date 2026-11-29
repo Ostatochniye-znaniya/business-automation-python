@@ -1,6 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.core.enums import KnowledgeTestStatus, UserRole
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.permissions import MANAGERS, audit, require_role
@@ -43,24 +44,24 @@ class ReportService:
 
     async def get_by_test(
         self, knowledge_test_id: int, offset: int = 0, limit: int = 100
-    ) -> list[Report]:
-        return list(
-            (
-                await self.session.scalars(
-                    select(Report)
-                    .where(Report.knowledge_test_id == knowledge_test_id)
-                    .offset(offset)
-                    .limit(limit)
-                )
-            ).all()
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session,
+            select(Report)
+            .where(Report.knowledge_test_id == knowledge_test_id)
+            .order_by(Report.id),
+            offset=offset,
+            limit=limit,
         )
 
     async def create(self, test_id: int, actor: UserRead) -> Report:
         require_role(actor, MANAGERS | {UserRole.TEACHER})
         test = await TestingWorkflow(self.session).get_test(test_id, actor, write=True)
         existing = await self.get_by_test(test_id)
-        if existing:
-            return existing[0]
+        if existing.items:
+            return existing.items[0]
         if test.status != KnowledgeTestStatus.COMPLETED:
             raise ConflictError("Сначала завершите заполнение результатов проверки")
         report = Report(
@@ -84,7 +85,9 @@ class ReportService:
         discipline_id: int | None = None,
         offset: int = 0,
         limit: int = 100,
-    ) -> list[Report]:
+    ) -> PaginatedResponse:
+        from app.core.paginated import paginate
+
         require_role(actor, MANAGERS)
         from app.modules.departments.service import DepartmentService
         from app.modules.groups.models import StudyGroup
@@ -102,13 +105,8 @@ class ReportService:
             query = query.join(StudyGroup, StudyGroup.id == KnowledgeTest.group_id).where(
                 StudyGroup.department_id.in_(ids)
             )
-        return list(
-            (
-                await self.session.scalars(
-                    query.order_by(Report.id.desc()).offset(offset).limit(limit)
-                )
-            ).all()
-        )
+        query = query.order_by(Report.id.desc())
+        return await paginate(self.session, query, offset=offset, limit=limit)
 
     async def upload_electronic(
         self, report_id: int, filename: str, content: bytes, actor: UserRead
