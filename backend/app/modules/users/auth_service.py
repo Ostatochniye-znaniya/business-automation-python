@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.exceptions import ForbiddenError, TooManyRequestsError
+from app.core.exceptions import ForbiddenError
 from app.core.rate_limiter import login_limiter
 from app.modules.users.models import DevSession, User
 

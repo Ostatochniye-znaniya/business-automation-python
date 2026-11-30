@@ -3,9 +3,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paginated import PaginatedResponse
 from app.db.dependencies import get_db_session
 from app.modules.users.dependencies import get_current_user, require_staff
-from app.core.paginated import PaginatedResponse
 from app.modules.users.schemas import UserRead
 from app.modules.users.service import UserService
 

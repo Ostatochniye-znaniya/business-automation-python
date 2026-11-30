@@ -6,23 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.dependencies import get_db_session
 from app.modules.dashboard.schemas import DashboardRead
 from app.modules.dashboard.service import DashboardService
-from app.modules.departments.service import DepartmentService
-from app.modules.disciplines.service import DisciplineService
-from app.modules.groups.service import GroupService
-from app.modules.periods.service import PeriodService
-from app.modules.reports.service import ReportService
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
 def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> DashboardService:
-    return DashboardService(
-        PeriodService(session),
-        DepartmentService(session),
-        GroupService(session),
-        DisciplineService(session),
-        ReportService(session),
-    )
+    return DashboardService(session)
 
 
 @router.get("", response_model=DashboardRead)

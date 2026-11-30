@@ -1,23 +1,11 @@
 "use client";
+import type { Summary } from "@/lib/types";
 import { useEffect, useState } from "react";
 import Page, { Notice } from "@/components/Page";
 import Dropdown from "@/components/dropdown/Dropdown";
 import Table from "@/components/table/Table";
 import { usePeriod } from "@/lib/hooks";
 import { request } from "@/lib/api";
-type Summary = {
-  id: number;
-  name: string;
-  groups: { required: number; actual: number };
-  disciplines: { required: number; actual: number };
-  reports: {
-    electronic_submitted: number;
-    electronic_with_issues: number;
-    paper_submitted: number;
-    paper_with_issues: number;
-  };
-  all_submitted: boolean;
-};
 export default function StatisticsPage() {
   const periods = usePeriod(),
     [data, setData] = useState<Summary[]>([]),

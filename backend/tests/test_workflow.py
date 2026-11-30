@@ -324,7 +324,7 @@ async def test_result_rejects_student_from_another_group(client, workflow):
 
     results = await client.get("/api/results", params={"knowledge_test_id": identifier})
     assert results.status_code == 200, results.text
-    assert results.json() == []
+    assert results.json() == {"items": [], "total": 0, "offset": 0, "limit": 100}
 
 
 async def test_results_require_participation_status_for_entire_group(client, workflow):
@@ -378,7 +378,7 @@ async def test_full_report_lifecycle(client, workflow):
     report_id = report.json()["id"]
     uploaded = await client.post(
         f"/api/report-workflow/{report_id}/file",
-        files={"file": ("report.docx", document.content, "application/octet-stream")},
+        files={"file": ("report.docx", document.content, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
     )
     assert uploaded.status_code == 200, uploaded.text
     assert uploaded.json()["electronic_status"] == "SUBMITTED"
@@ -411,7 +411,7 @@ async def test_full_report_lifecycle(client, workflow):
     assert (
         await client.post(
             f"/api/report-workflow/{report_id}/file",
-            files={"file": ("report.docx", document.content, "application/octet-stream")},
+            files={"file": ("report.docx", document.content, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
     ).status_code == 200
     workflow["actor"] = UserRead.model_validate(workflow["users"][0])
@@ -634,7 +634,7 @@ async def test_dean_reviews_only_own_faculty_reports(client, workflow):
     assert (
         await client.post(
             f"/api/report-workflow/{report_id}/file",
-            files={"file": ("report.docx", document.content)},
+            files={"file": ("report.docx", document.content, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
     ).status_code == 200
     session = workflow["session"]
@@ -1106,7 +1106,7 @@ async def test_paper_policy_recalculates_existing_reports_and_protects_writes(cl
     assert (
         await client.post(
             f"/api/report-workflow/{report['id']}/file",
-            files={"file": ("report.docx", document.content)},
+            files={"file": ("report.docx", document.content, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
     ).status_code == 200
     workflow["actor"] = UserRead.model_validate(workflow["users"][0])
@@ -1180,6 +1180,7 @@ async def test_dean_can_read_group_linked_to_faculty_only_via_program(client, wo
     workflow["actor"] = UserRead.model_validate(dean)
     assert (await client.get(f"/api/testing/{test.id}")).status_code == 200
     assert len((await client.get("/api/reports/overview")).json()["items"]) == 1
+
 
 
 @pytest.mark.parametrize("paper_required", [False, True])
@@ -1305,3 +1306,93 @@ async def test_inactive_manager_cannot_read_or_close_period(client, workflow):
     workflow["actor"] = workflow["actor"].model_copy(update={"is_active": False})
     assert (await client.get("/api/periods/1/closure-summary")).status_code == 403
     assert (await client.post("/api/periods/1/close")).status_code == 403
+
+async def test_upload_rejects_unexpected_content_type(client, workflow):
+    """Content-Type отличный от PDF/DOCX должен возвращать 422."""
+    identifier = await prepare_test(client, workflow)
+    created = await client.post(f"/api/report-workflow/testing/{identifier}")
+    report_id = created.json()["id"]
+    document = await client.get(f"/api/exports/report/{identifier}.docx")
+    response = await client.post(
+        f"/api/report-workflow/{report_id}/file",
+        files={"file": ("report.docx", document.content, "image/png")},
+    )
+    assert response.status_code == 422, response.text
+    assert "Неподдерживаемый тип файла" in response.text
+
+
+async def test_upload_rejects_content_length_exceeding_limit(client, workflow):
+    """Content-Length больше MAX_REPORT_BYTES должен возвращать 422 до чтения тела."""
+    identifier = await prepare_test(client, workflow)
+    created = await client.post(f"/api/report-workflow/testing/{identifier}")
+    report_id = created.json()["id"]
+    document = await client.get(f"/api/exports/report/{identifier}.docx")
+    from app.core.config import get_settings
+    oversized = document.content + b"\0" * (get_settings().MAX_REPORT_BYTES)
+    # Отправляем через files= — httpx не выставляет Content-Length,
+    # но save_file внутри проверит размер и вернёт ValidationError (→ 422).
+    response = await client.post(
+        f"/api/report-workflow/{report_id}/file",
+        files={"file": ("report.docx", oversized, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert response.status_code == 422, response.text
+    assert "превышает" in response.text or "размер" in response.text
+
+
+async def test_upload_sanitizes_malicious_filename(client, workflow):
+    """Имя файла с path traversal / спецсимволами должно быть очищено."""
+    identifier = await prepare_test(client, workflow)
+    created = await client.post(f"/api/report-workflow/testing/{identifier}")
+    report_id = created.json()["id"]
+    document = await client.get(f"/api/exports/report/{identifier}.docx")
+    response = await client.post(
+        f"/api/report-workflow/{report_id}/file",
+        files={"file": ("../../etc/passwd.docx", document.content, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert response.status_code == 200, response.text
+    # Имя было санитизировано, и загрузка прошла успешно
+    report = response.json()
+    assert report["electronic_status"] == "SUBMITTED"
+
+
+async def test_upload_rejects_approached_max_uploads(client, workflow):
+    """После MAX_REPORT_UPLOADS загрузок должна возвращаться ошибка."""
+    from app.modules.reports.files import MAX_REPORT_UPLOADS
+    identifier = await prepare_test(client, workflow)
+    created = await client.post(f"/api/report-workflow/testing/{identifier}")
+    report_id = created.json()["id"]
+    document = await client.get(f"/api/exports/report/{identifier}.docx")
+    content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    # Загружаем MAX_REPORT_UPLOADS раз
+    for i in range(MAX_REPORT_UPLOADS):
+        response = await client.post(
+            f"/api/report-workflow/{report_id}/file",
+            files={"file": ("report.docx", document.content, content_type)},
+        )
+        assert response.status_code == 200, f"Upload {i} failed: {response.text}"
+        # После каждой загрузки отзываем, чтобы можно было загрузить снова
+        if i < MAX_REPORT_UPLOADS - 1:
+            await client.post(f"/api/report-workflow/{report_id}/withdraw")
+    # Попытка превысить лимит
+    await client.post(f"/api/report-workflow/{report_id}/withdraw")
+    response = await client.post(
+        f"/api/report-workflow/{report_id}/file",
+        files={"file": ("report.docx", document.content, content_type)},
+    )
+    assert response.status_code == 409, response.text
+    assert "лимит" in response.text.lower() or "загрузок" in response.text.lower()
+
+
+async def test_sanitize_filename_removes_path_traversal():
+    """Прямой unit-тест sanitize_filename."""
+    from app.modules.reports.files import sanitize_filename
+    assert sanitize_filename("../../etc/passwd.pdf") == "passwd.pdf"
+    assert sanitize_filename("..\\..\\Windows\\system.ini.docx") == "systemini.docx"
+    assert sanitize_filename("simple.pdf") == "simple.pdf"
+    assert sanitize_filename("") == "document.pdf"
+    assert sanitize_filename("  spaces  .pdf") == "spaces.pdf"
+    assert sanitize_filename("файл_отчёта.PDF") == "файл_отчёта.pdf"
+    long_name = "a" * 300 + ".pdf"
+    result = sanitize_filename(long_name)
+    assert result.endswith(".pdf")
+    assert "/" not in result and "\\" not in result

@@ -6,9 +6,9 @@ from datetime import UTC, date, datetime
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.paginated import PaginatedResponse
 from app.core.enums import TestingPeriodStatus, UserRole
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.paginated import PaginatedResponse
 from app.modules.departments.models import Department
 from app.modules.groups.models import GroupPeriod, StudyGroup, StudyProgram
 from app.modules.groups.recommendation_models import GroupRecommendation, RecommendationHistory

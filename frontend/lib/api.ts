@@ -1,3 +1,5 @@
+import type { PaginatedResponse } from "./types";
+
 export const API = "/py/api";
 
 export async function request<T = unknown>(
@@ -36,14 +38,16 @@ export async function getAll<T>(
 ): Promise<T[]> {
   const records: T[] = [];
   for (let offset = 0; ; offset += 100) {
-    const page = await request<T[]>(
+    const page = await request<T[] | PaginatedResponse<T>>(
       `${path}${path.includes("?") ? "&" : "?"}offset=${offset}&limit=100`,
       "GET",
       undefined,
       signal,
     );
-    records.push(...page);
-    if (page.length < 100) return records;
+    const items = Array.isArray(page) ? page : page.items;
+    records.push(...items);
+    if (items.length < 100 || (!Array.isArray(page) && records.length >= page.total))
+      return records;
   }
 }
 

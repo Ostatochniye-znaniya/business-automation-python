@@ -1,4 +1,5 @@
 "use client";
+import type { AdminCheck } from "@/lib/types";
 
 import { Eye } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -9,27 +10,9 @@ import Pagination from "@/components/pagination/Pagination";
 import Table from "@/components/table/Table";
 import { request } from "@/lib/api";
 import { useList } from "@/lib/hooks";
-import { Period, statuses } from "@/lib/types";
+import { Period, periodStatuses, statuses } from "@/lib/types";
 import styles from "./AdminChecksPage.module.css";
 
-type AdminCheck = {
-  id: number;
-  group_name: string;
-  discipline_name: string;
-  period_name: string;
-  period_status: keyof typeof periodStatuses;
-  teacher_name: string | null;
-  scheduled_at: string | null;
-  room: string | null;
-  status: string;
-  agreement_status: string;
-  agreement_comment: string | null;
-  electronic_status: string;
-  electronic_comment: string | null;
-  paper_status: string;
-  paper_comment: string | null;
-  stage: string;
-};
 type ChecksPage = { items: AdminCheck[]; total: number };
 type CheckResponse<T> = { path: string; data: T } | { path: string; error: string };
 
@@ -48,7 +31,6 @@ const electronicStatuses: Record<string, string> = {
   APPROVED: "Принят",
   REJECTED: "Возвращён",
 };
-const periodStatuses = { DRAFT: "Черновик", OPEN: "Открыт", CLOSED: "Закрыт" };
 const filterNames = ["search", "period_id", "status", "agreement_status", "electronic_status"];
 
 function readFilters(params: URLSearchParams) {

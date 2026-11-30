@@ -3,9 +3,9 @@ from datetime import UTC
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.paginated import PaginatedResponse
 from app.core.enums import KnowledgeTestStatus, UserRole
 from app.core.exceptions import NotFoundError
+from app.core.paginated import PaginatedResponse
 from app.core.permissions import require_role
 from app.modules.disciplines.models import Discipline
 from app.modules.groups.models import StudyGroup
@@ -14,7 +14,6 @@ from app.modules.reports.models import Report
 from app.modules.testing.models import KnowledgeTest
 from app.modules.testing.schemas import (
     AdminCheckRead,
-    AdminChecksPage,
     AgreementFilter,
     ElectronicReportFilter,
 )

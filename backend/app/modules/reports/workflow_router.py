@@ -1,20 +1,53 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
-from app.core.paginated import PaginatedResponse
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.paginated import PaginatedResponse
 from app.db.dependencies import get_db_session
-from app.modules.reports.files import existing_file
+from app.modules.reports.files import (
+    ALLOWED_CONTENT_TYPES,
+    existing_file,
+    sanitize_filename,
+)
 from app.modules.reports.schemas import ReportMetadata, ReportRead, ReviewSave
 from app.modules.reports.service import ReportService
 from app.modules.testing.workflow import TestingWorkflow
 from app.modules.users.dependencies import get_current_user
 from app.modules.users.schemas import UserRead
 
+
+class ReportUploadRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def check_length(request: Request):
+            content_length = request.headers.get("content-length")
+            if content_length is not None:
+                try:
+                    size = int(content_length)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=400, detail="Invalid Content-Length"
+                    ) from exc
+                if size < 0:
+                    raise HTTPException(status_code=400, detail="Invalid Content-Length")
+                max_bytes = get_settings().MAX_REPORT_BYTES
+                if size > max_bytes:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Файл превышает допустимый размер ({max_bytes} байт)",
+                    )
+            return await handle(request)
+
+        return check_length
+
+
 router = APIRouter(prefix="/report-workflow", tags=["report workflow"])
+upload_router = APIRouter(route_class=ReportUploadRoute)
 Session = Annotated[AsyncSession, Depends(get_db_session)]
 Actor = Annotated[UserRead, Depends(get_current_user)]
 
@@ -50,11 +83,26 @@ async def create_report(test_id: int, session: Session, actor: Actor):
     return await ReportService(session).create(test_id, actor)
 
 
-@router.post("/{report_id}/file", response_model=ReportRead)
-async def upload(report_id: int, file: UploadFile, session: Session, actor: Actor):
+@upload_router.post("/{report_id}/file", response_model=ReportRead)
+async def upload(
+    report_id: int,
+    file: UploadFile,
+    session: Session,
+    actor: Actor,
+):
+    if file.content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Неподдерживаемый тип файла: {file.content_type}. "
+            f"Допустимы только PDF и DOCX.",
+        )
+
+    safe_filename = sanitize_filename(file.filename or "document.pdf")
+
     content = await file.read(get_settings().MAX_REPORT_BYTES + 1)
+
     return await ReportService(session).upload_electronic(
-        report_id, file.filename or "", content, actor
+        report_id, safe_filename, content, actor
     )
 
 
@@ -86,3 +134,6 @@ async def review(
     return await ReportService(session).review(
         report_id, version, data.approved, data.comment, actor
     )
+
+
+router.include_router(upload_router)

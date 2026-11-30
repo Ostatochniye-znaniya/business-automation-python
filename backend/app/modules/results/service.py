@@ -1,4 +1,3 @@
-from app.core.paginated import PaginatedResponse
 from typing import Any
 
 from pydantic import ValidationError as SchemaValidationError
@@ -7,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import KnowledgeTestStatus, ParticipationStatus, UserRole
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.paginated import PaginatedResponse
 from app.core.permissions import MANAGERS, audit, require_role
 from app.modules.reports.models import Report
 from app.modules.results.models import TestResult

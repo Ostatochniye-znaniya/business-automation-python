@@ -1,13 +1,15 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.paginated import PaginatedResponse
 from app.core.enums import KnowledgeTestStatus, UserRole
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.paginated import PaginatedResponse
 from app.core.permissions import MANAGERS, audit, require_role
+from app.modules.reports.files import MAX_REPORT_UPLOADS
 from app.modules.reports.models import Report
 from app.modules.reports.schemas import ReportMetadata, ReportStatistics
 from app.modules.testing.workflow import TestingWorkflow
+from app.modules.users.models import AuditEvent
 from app.modules.users.schemas import UserRead
 
 
@@ -120,6 +122,15 @@ class ReportService:
             raise ConflictError("Сначала завершите проверку")
         if report.electronic_status == "APPROVED":
             raise ConflictError("Одобренный отчёт необходимо отозвать перед заменой файла")
+
+        # Лимит на количество загрузок файлов для одного отчёта.
+        upload_count = await self._count_uploads(report.id)
+        if upload_count >= MAX_REPORT_UPLOADS:
+            raise ConflictError(
+                f"Достигнут лимит загрузок ({MAX_REPORT_UPLOADS}). "
+                "Отзовите отчёт или обратитесь к администратору"
+            )
+
         from starlette.concurrency import run_in_threadpool
 
         from app.modules.reports.files import save_file, storage_path
@@ -139,6 +150,21 @@ class ReportService:
             storage_path(key).unlink(missing_ok=True)
             raise
         return report
+
+    @staticmethod
+    def _count_uploads_query(report_id: int):
+        """Возвращает select-запрос для подсчёта числа загрузок файла отчёта
+        через события аудита."""
+        return select(func.count(AuditEvent.id)).where(
+            AuditEvent.action == "report.upload",
+            AuditEvent.entity_id == report_id,
+        )
+
+    async def _count_uploads(self, report_id: int) -> int:
+        """Считает количество успешных загрузок файла для данного отчёта
+        по числу аудит-событий report.upload."""
+        result = await self.session.scalar(self._count_uploads_query(report_id))
+        return result or 0
 
     async def withdraw(self, report_id: int, actor: UserRead) -> Report:
         require_role(actor, MANAGERS | {UserRole.TEACHER})

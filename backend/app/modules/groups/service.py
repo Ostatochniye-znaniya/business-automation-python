@@ -1,8 +1,8 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.paginated import PaginatedResponse, paginate
 
 from app.core.exceptions import NotFoundError
+from app.core.paginated import PaginatedResponse, paginate
 from app.modules.disciplines.models import Discipline
 from app.modules.groups.models import GroupPeriod, StudyGroup, StudyProgram
 from app.modules.groups.recommendation_models import GroupRecommendation
@@ -109,7 +109,6 @@ class GroupService:
     async def list_programs(
         self, faculty_id: int | None = None, offset: int = 0, limit: int = 100
     ) -> PaginatedResponse:
-        from app.core.paginated import paginate
 
         statement = select(StudyProgram).order_by(StudyProgram.name, StudyProgram.id)
         if faculty_id is not None:
@@ -126,7 +125,6 @@ class GroupService:
         academic_year: str | None = None,
         semester: int | None = None,
     ) -> PaginatedResponse:
-        from app.core.paginated import paginate
 
         statement = select(StudyGroup)
         if faculty_id is not None:
@@ -157,7 +155,7 @@ class GroupService:
         academic_year: str | None = None,
         semester: int | None = None,
     ) -> PaginatedResponse:
-        from app.core.paginated import paginate, PaginatedResponse
+        from app.core.paginated import PaginatedResponse
 
         result = await self.list_groups(
             offset=offset,

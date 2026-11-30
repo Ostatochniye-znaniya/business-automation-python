@@ -1,11 +1,11 @@
 from datetime import UTC
 
-from app.core.paginated import PaginatedResponse
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import KnowledgeTestStatus, UserRole
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.paginated import PaginatedResponse
 from app.core.permissions import MANAGERS, PLANNERS, audit, require_department, require_role
 from app.core.time import MOSCOW, utc_naive
 from app.modules.disciplines.models import Discipline

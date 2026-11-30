@@ -2,8 +2,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.paginated import PaginatedResponse
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.paginated import PaginatedResponse
 from app.modules.disciplines.models import Discipline
 from app.modules.disciplines.schemas import DashboardStatistics, DisciplineCreate
 from app.modules.testing.models import KnowledgeTest

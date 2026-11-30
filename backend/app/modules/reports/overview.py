@@ -3,8 +3,8 @@
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.paginated import PaginatedResponse
 from app.core.enums import DepartmentType, KnowledgeTestStatus, UserRole
+from app.core.paginated import PaginatedResponse
 from app.core.permissions import MANAGERS, PLANNERS, require_role
 from app.modules.departments.service import DepartmentService
 from app.modules.disciplines.models import Discipline
@@ -36,7 +36,6 @@ class ReportOverviewService:
         offset: int = 0,
         limit: int = 100,
     ) -> PaginatedResponse:
-        from app.core.paginated import paginate
 
         require_role(actor, PLANNERS | {UserRole.DEPARTMENT_HEAD, UserRole.TEACHER})
         departments = DepartmentService(self.session)

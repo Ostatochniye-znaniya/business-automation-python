@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.dependencies import get_db_session
 from app.core.paginated import PaginatedResponse
+from app.db.dependencies import get_db_session
 from app.modules.groups.recommendation_schemas import (
     RecommendationHistoryRead,
     RecommendationRead,

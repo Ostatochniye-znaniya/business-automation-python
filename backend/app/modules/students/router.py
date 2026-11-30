@@ -3,8 +3,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.dependencies import get_db_session
 from app.core.paginated import PaginatedResponse
+from app.db.dependencies import get_db_session
 from app.modules.students.models import Student
 from app.modules.students.schemas import StudentCreate, StudentRead, StudentUpdate
 from app.modules.students.service import StudentService

@@ -1,4 +1,5 @@
 "use client";
+import type { AccessRequest, Audit, RoleChange } from "@/lib/types";
 import { useState } from "react";
 import Page, { Notice } from "@/components/Page";
 import Button from "@/components/button/Button";
@@ -7,26 +8,6 @@ import Modal from "@/components/modal/Modal";
 import { useList, useAction } from "@/lib/hooks";
 import { Department, roles, User } from "@/lib/types";
 import { request } from "@/lib/api";
-type AccessRequest = {
-  id: number;
-  user_id: number;
-  requested_role: string;
-  reason: string;
-  status: string;
-};
-type Audit = {
-  id: number;
-  actor_id: number;
-  created_at: string;
-  action: string;
-  entity_id: number | null;
-};
-type RoleChange = {
-  actor_name: string;
-  created_at: string;
-  previous_role: string;
-  new_role: string;
-};
 
 function RoleHistory({ userId }: { userId: number }) {
   const history = useList<RoleChange>(`/administration/users/${userId}/role-history`);

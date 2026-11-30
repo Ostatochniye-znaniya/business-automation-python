@@ -1,10 +1,44 @@
 """Local immutable storage; database contains generated keys only."""
 
-from pathlib import Path
+import re
+from pathlib import Path, PureWindowsPath
 from uuid import uuid4
 
 from app.core.config import get_settings
 from app.core.exceptions import NotFoundError, ValidationError
+
+# Разрешённые MIME-типы для загружаемых файлов отчётов.
+ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset(
+    {
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+)
+
+# Максимальное количество загрузок файлов для одного отчёта.
+MAX_REPORT_UPLOADS: int = 3
+
+
+def sanitize_filename(filename: str) -> str:
+    """Очищает имя файла от path traversal и спецсимволов ОС.
+
+    * Удаляет все компоненты пути (‚.. , слэши, диски).
+    * Оставляет только латиницу, кириллицу, цифры, дефис, подчёркивание, точку.
+    * Если после очистки имя пустое или не имеет подходящего расширения —
+      возвращает ``"document"`` с исходным расширением.
+    """
+    # Извлекаем чистый stem и suffix, отбрасывая всё лишнее
+    stem = Path(PureWindowsPath(filename).name).stem
+    suffix = Path(filename).suffix.lower()
+
+    # Удаляем всё, кроме букв, цифр, дефиса, подчёркивания
+    safe_stem = re.sub(r"[^\w\-]", "", stem, flags=re.UNICODE).strip("._-")
+    safe_stem = safe_stem or "document"
+
+    if suffix not in {".pdf", ".docx"}:
+        suffix = ".pdf"  # fallback — будет переопределён валидацией
+
+    return safe_stem + suffix
 
 
 def storage_path(key: str) -> Path:

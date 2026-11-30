@@ -1,4 +1,5 @@
 "use client";
+import type { Change, Overview, Program, History } from "@/lib/types";
 import { useEffect, useState } from "react";
 import Page, { Notice } from "@/components/Page";
 import Table from "@/components/table/Table";
@@ -6,42 +7,10 @@ import Dropdown from "@/components/dropdown/Dropdown";
 import Button from "@/components/button/Button";
 import Modal from "@/components/modal/Modal";
 import { useAction, useList, usePeriod } from "@/lib/hooks";
-import { Group, Department, Period, statuses, isManager } from "@/lib/types";
+import { Department, Period, statuses, isManager } from "@/lib/types";
 import { useUser } from "@/contexts/UserContext";
 import { download, getAll, request } from "@/lib/api";
 
-type Change = {
-  group_id: number;
-  period_id: number;
-  recommended: boolean;
-  expected_version: number;
-};
-type Overview = Group & {
-  recommendations: {
-    period_id: number;
-    recommended: boolean;
-    version: number;
-  }[];
-  enrolled_period_ids: number[];
-  testings: {
-    period_id: number;
-    discipline_name: string;
-    status: string;
-    scheduled_at: string | null;
-  }[];
-};
-type Program = {
-  id: number;
-  name: string;
-  code: string | null;
-  faculty_id: number;
-};
-type History = {
-  period_name: string;
-  changed_by_name: string;
-  changed_at: string;
-  recommended: boolean;
-};
 const editable = (period: Period) =>
   period.status !== "CLOSED" &&
   period.end_date >= new Date().toLocaleDateString("en-CA");

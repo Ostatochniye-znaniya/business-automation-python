@@ -3,8 +3,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.dependencies import get_db_session
 from app.core.paginated import PaginatedResponse
+from app.db.dependencies import get_db_session
 from app.modules.departments.schemas import DepartmentRead
 from app.modules.departments.service import DepartmentService
 

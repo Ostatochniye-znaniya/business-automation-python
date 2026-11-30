@@ -1,8 +1,8 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.paginated import PaginatedResponse
 from app.core.exceptions import NotFoundError
+from app.core.paginated import PaginatedResponse
 from app.modules.students.models import Student
 from app.modules.students.schemas import StudentCreate, StudentUpdate
 

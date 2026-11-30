@@ -1,11 +1,10 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
-
-from app.core.paginated import PaginatedResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import KnowledgeTestStatus
+from app.core.paginated import PaginatedResponse
 from app.db.dependencies import get_db_session
 from app.modules.testing.admin_service import AdminCheckService
 from app.modules.testing.schemas import (

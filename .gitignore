@@ -14,5 +14,3 @@ pytest-cache-files-*/
 .env
 .env.*
 !.env.example
-Todo.md
-demonstrations.md

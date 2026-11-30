@@ -1,4 +1,5 @@
 "use client";
+import type { Order } from "@/lib/types";
 import { useRef, useState } from "react";
 import Page, { Notice } from "@/components/Page";
 import Table from "@/components/table/Table";
@@ -7,17 +8,6 @@ import Modal from "@/components/modal/Modal";
 import { download, request } from "@/lib/api";
 import { useAction, useList, usePeriod } from "@/lib/hooks";
 
-type Order = {
-  id?: number;
-  title: string;
-  number: string | null;
-  year: string;
-  semester: string;
-  date: string;
-  draft: boolean;
-  period_id: number | null;
-  details: Record<string, string>;
-};
 const blank = (): Order => ({
   title: "О проведении проверки остаточных знаний обучающихся",
   number: "",

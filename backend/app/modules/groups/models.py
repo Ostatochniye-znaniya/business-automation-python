@@ -1,5 +1,5 @@
 from sqlalchemy import ForeignKey, String
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 
@@ -14,6 +14,11 @@ class StudyGroup(Base):
         ForeignKey("study_programs.id"), index=True
     )
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
+
+    # Relationship for eager loading
+    program: Mapped["StudyProgram | None"] = relationship(
+        foreign_keys=[study_program_id], lazy="selectin"
+    )
 
 
 class StudyProgram(Base):

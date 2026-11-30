@@ -1,69 +1,192 @@
 from datetime import UTC
 
-from app.core.enums import KnowledgeTestStatus
+from sqlalchemy import select
+
+from app.core.enums import KnowledgeTestStatus, UserRole
 from app.core.exceptions import ForbiddenError, ValidationError
 from app.core.time import MOSCOW
-from app.modules.departments.service import DepartmentService
-from app.modules.disciplines.service import DisciplineService
-from app.modules.groups.service import GroupService
+from app.modules.departments.models import Department
 from app.modules.periods.service import PeriodService
-from app.modules.results.service import ResultService
+from app.modules.results.models import TestResult
 from app.modules.students.service import StudentService
 from app.modules.testing.service import TestingService
 from app.modules.testing.workflow import TestingWorkflow
-from app.modules.users.service import UserService
+from app.modules.users.models import User
 
 
 class ExportService:
+    """Export use cases. All bulk queries use eager loading to avoid N+1."""
+
     def __init__(self, session):
         self.session = session
+
+    # ------------------------------------------------------------------
+    #  Internal helpers — batch-loaded supplementary data
+    # ------------------------------------------------------------------
+
+    async def _load_all_departments(self) -> dict[int, Department]:
+        """Load every department once so the faculty walk is pure in-memory."""
+        rows = (await self.session.scalars(select(Department))).all()
+        return {d.id: d for d in rows}
+
+    async def _load_heads_by_department(
+        self, department_ids: set[int]
+    ) -> dict[int, dict[str, str]]:
+        if not department_ids:
+            return {}
+        users = (
+            await self.session.scalars(
+                select(User).where(
+                    User.department_id.in_(department_ids),
+                    User.role.in_([UserRole.CHAIR_HEAD, UserRole.DEPARTMENT_HEAD]),
+                    User.is_active.is_(True),
+                )
+            )
+        ).all()
+        result: dict[int, dict[str, str]] = {}
+        for dept_id in department_ids:
+            result[dept_id] = {
+                "CHAIR_HEAD": "__________________",
+                "DEPARTMENT_HEAD": "__________________",
+            }
+        for user in users:
+            d = result.setdefault(
+                user.department_id,
+                {
+                    "CHAIR_HEAD": "__________________",
+                    "DEPARTMENT_HEAD": "__________________",
+                },
+            )
+            d[user.role.value] = user.full_name
+        return result
+
+    @staticmethod
+    def _resolve_faculty(test, departments: dict[int, Department]) -> Department | None:
+        group = test.group
+        if not group:
+            return None
+        program = group.program if hasattr(group, "program") else None
+        start_id = group.department_id or (program.faculty_id if program else None)
+        if start_id is None:
+            return None
+        faculty = departments.get(start_id)
+        visited: set[int] = set()
+        while faculty and faculty.type not in {"FACULTY", "INSTITUTE"}:
+            if not faculty.parent_id or faculty.id in visited:
+                return None
+            visited.add(faculty.id)
+            faculty = departments.get(faculty.parent_id)
+        return faculty
+
+    def _build_context(
+        self, test, departments: dict[int, Department], heads: dict[int, dict[str, str]]
+    ) -> dict:
+        group = test.group
+        discipline = test.discipline
+        period = test.period
+        program = group.program if (group and hasattr(group, "program")) else None
+        teacher = test.teacher
+        department = (
+            discipline.department if (discipline and hasattr(discipline, "department")) else None
+        )
+        faculty = self._resolve_faculty(test, departments)
+        faculty_id = faculty.id if faculty else None
+        reports = test.reports_list or []
+        report = reports[0] if reports else None
+        chair_head = ""
+        if discipline and discipline.department_id:
+            chair_head = heads.get(discipline.department_id, {}).get(
+                "CHAIR_HEAD", "__________________"
+            )
+        faculty_head = ""
+        if faculty_id:
+            faculty_head = heads.get(faculty_id, {}).get("DEPARTMENT_HEAD", "__________________")
+        return {
+            "group": group.name if group else "",
+            "discipline": discipline.name if discipline else "",
+            "academic_year": period.academic_year if period else "",
+            "program": f"{program.code or ''} {program.name}".strip() if program else None,
+            "program_code": program.code or "" if program else "",
+            "program_name": program.name if program else "",
+            "faculty": faculty.name if faculty else "",
+            "teacher": teacher.full_name if teacher else "",
+            "department": department.name if department else "",
+            "previous_teacher": report.previous_teacher_name if report else None,
+            "chair_head": chair_head,
+            "faculty_head": faculty_head,
+        }
+
+    # ------------------------------------------------------------------
+    #  Summary  (period-scoped, bulk)
+    # ------------------------------------------------------------------
 
     async def summary(self, period_id, actor):
         from app.core.permissions import MANAGERS, require_role
         from app.modules.reports.documents import csv_bytes
-        from app.modules.reports.service import ReportService
 
         require_role(actor, MANAGERS)
         await PeriodService(self.session).get_by_id(period_id)
-        rows = []
-        offset = 0
-        while True:
-            page = await TestingService(self.session).list_by_period(period_id, offset, 100)
-            if not page.items:
-                break
-            for test in page.items:
-                if test.status == KnowledgeTestStatus.CANCELLED:
-                    continue
-                context = await self.context(test)
-                results = await ResultService(self.session).get_by_test(test.id, limit=100000)
-                reports = await ReportService(self.session).get_by_test(test.id)
-                report = reports.items[0] if reports.items else None
-                total_students = (
-                    await StudentService(self.session).count_by_groups({test.group_id})
-                ).get(test.group_id, 0)
-                participated = sum(r.participation_status == "PASSED" for r in results.items)
-                period = await PeriodService(self.session).get_by_id(period_id)
-                rows.append(
-                    [
-                        context["group"],
-                        context["program"],
-                        context["discipline"],
-                        context["teacher"],
-                        test.status,
-                        len(results.items),
-                        sum(r.participation_status == "PASSED" for r in results.items),
-                        sum(r.participation_status == "ABSENT" for r in results.items),
-                        sum(r.participation_status == "NOT_ADMITTED" for r in results.items),
-                        report.electronic_status if report else "MISSING",
-                        (report.paper_status if report else "MISSING")
-                        if period.paper_reports_required
-                        else "NOT_REQUIRED",
-                        total_students,
-                        round(100 * participated / total_students, 2) if total_students else 0,
-                        total_students > 0 and 2 * participated >= total_students,
-                    ]
+        tests = await TestingService(self.session).list_all_by_period(period_id)
+        departments = await self._load_all_departments()
+        dept_ids: set[int] = set()
+        for test in tests:
+            if test.discipline and test.discipline.department_id:
+                dept_ids.add(test.discipline.department_id)
+            group = test.group
+            if group:
+                program = group.program if hasattr(group, "program") else None
+                start_id = group.department_id or (program.faculty_id if program else None)
+                cur = departments.get(start_id) if start_id else None
+                while cur:
+                    dept_ids.add(cur.id)
+                    cur = departments.get(cur.parent_id) if cur.parent_id else None
+        heads = await self._load_heads_by_department(dept_ids)
+        test_ids = [t.id for t in tests]
+        results_by_test: dict[int, list[TestResult]] = {}
+        if test_ids:
+            for row in (
+                (
+                    await self.session.execute(
+                        select(TestResult).where(TestResult.knowledge_test_id.in_(test_ids))
+                    )
                 )
-            offset += len(page.items)
+                .scalars()
+                .all()
+            ):
+                results_by_test.setdefault(row.knowledge_test_id, []).append(row)
+        group_ids = {t.group_id for t in tests if t.group_id}
+        students_by_group = await StudentService(self.session).count_by_groups(group_ids)
+        rows = []
+        for test in tests:
+            if test.status == KnowledgeTestStatus.CANCELLED:
+                continue
+            ctx = self._build_context(test, departments, heads)
+            results = results_by_test.get(test.id, [])
+            reports = test.reports_list or []
+            report = reports[0] if reports else None
+            total_students = students_by_group.get(test.group_id, 0)
+            participated = sum(1 for r in results if r.participation_status == "PASSED")
+            period = test.period
+            rows.append(
+                [
+                    ctx["group"],
+                    ctx["program"],
+                    ctx["discipline"],
+                    ctx["teacher"],
+                    test.status,
+                    len(results),
+                    sum(1 for r in results if r.participation_status == "PASSED"),
+                    sum(1 for r in results if r.participation_status == "ABSENT"),
+                    sum(1 for r in results if r.participation_status == "NOT_ADMITTED"),
+                    report.electronic_status if report else "MISSING",
+                    (report.paper_status if report else "MISSING")
+                    if period.paper_reports_required
+                    else "NOT_REQUIRED",
+                    total_students,
+                    round(100 * participated / total_students, 2) if total_students else 0,
+                    total_students > 0 and 2 * participated >= total_students,
+                ]
+            )
         return csv_bytes(
             [
                 "Группа",
@@ -84,139 +207,155 @@ class ExportService:
             rows,
         )
 
-    async def context(self, test):
-        group = await GroupService(self.session).get_by_id(test.group_id)
-        discipline = await DisciplineService(self.session).get_by_id(test.discipline_id)
-        period = await PeriodService(self.session).get_by_id(test.period_id)
-        program = (
-            await GroupService(self.session).get_program(group.study_program_id)
-            if group.study_program_id
-            else None
-        )
-        teacher = (
-            await UserService(self.session).get_by_id(test.teacher_id) if test.teacher_id else None
-        )
-        department = (
-            await DepartmentService(self.session).get_by_id(discipline.department_id)
-            if discipline.department_id
-            else None
-        )
-        from app.core.enums import UserRole
-        from app.modules.reports.service import ReportService
-
-        reports = await ReportService(self.session).get_by_test(test.id)
-        # The report belongs to the group's faculty, even for a cross-faculty discipline.
-        faculty = (
-            await DepartmentService(self.session).get_by_id(
-                group.department_id or program.faculty_id
-            )
-            if group.department_id or program
-            else None
-        )
-        visited = set()
-        while faculty and faculty.type not in {"FACULTY", "INSTITUTE"}:
-            if not faculty.parent_id or faculty.id in visited:
-                faculty = None
-                break
-            visited.add(faculty.id)
-            faculty = await DepartmentService(self.session).get_by_id(faculty.parent_id)
-        faculty_id = faculty.id if faculty else None
-        return {
-            "group": group.name,
-            "discipline": discipline.name,
-            "academic_year": period.academic_year,
-            "program": f"{program.code or ''} {program.name}".strip() if program else None,
-            "program_code": program.code or "" if program else "",
-            "program_name": program.name if program else "",
-            "faculty": faculty.name if faculty else "",
-            "teacher": teacher.full_name if teacher else "",
-            "department": department.name if department else "",
-            "previous_teacher": reports.items[0].previous_teacher_name if reports.items else None,
-            "chair_head": await UserService(self.session).head_name(
-                discipline.department_id, UserRole.CHAIR_HEAD
-            ),
-            "faculty_head": await UserService(self.session).head_name(
-                faculty_id, UserRole.DEPARTMENT_HEAD
-            ),
-        }
+    # ------------------------------------------------------------------
+    #  Single-test report  (test-scoped, for PDF / DOCX generation)
+    # ------------------------------------------------------------------
 
     async def report(self, test_id, actor, *, template=False, pdf=False):
+        # Permission check (may raise ForbiddenError)
         test = await TestingWorkflow(self.session).get_test(test_id, actor)
         if not template and test.status != KnowledgeTestStatus.COMPLETED:
             raise ValidationError("Печатный отчёт доступен после заполнения результатов")
-        context = await self.context(test)
-        results = await ResultService(self.session).get_by_test(test_id, limit=100000)
+
+        # Reload with eager-loaded relationships
+        test = await TestingService(self.session).get_by_id_with_relations(test_id)
+        departments = await self._load_all_departments()
+
+        dept_ids: set[int] = set()
+        if test.discipline and test.discipline.department_id:
+            dept_ids.add(test.discipline.department_id)
+        group = test.group
+        if group:
+            program = group.program if hasattr(group, "program") else None
+            start_id = group.department_id or (program.faculty_id if program else None)
+            cur = departments.get(start_id) if start_id else None
+            while cur:
+                dept_ids.add(cur.id)
+                cur = departments.get(cur.parent_id) if cur.parent_id else None
+        heads = await self._load_heads_by_department(dept_ids)
+
+        ctx = self._build_context(test, departments, heads)
+
+        # Load results
+        results = (
+            await self.session.scalars(
+                select(TestResult)
+                .where(TestResult.knowledge_test_id == test_id)
+                .order_by(TestResult.id)
+            )
+        ).all()
+
+        from app.modules.students.models import Student
+
+        names = dict(
+            (
+                await self.session.execute(
+                    select(Student.id, Student.full_name)
+                    .join(TestResult, TestResult.student_id == Student.id)
+                    .where(TestResult.knowledge_test_id == test_id)
+                )
+            ).all()
+        )
         rows = []
-        for result in results.items:
-            student = await StudentService(self.session).get_by_id(result.student_id)
+        for result in results:
             rows.append(
                 {
-                    "student": student.full_name,
+                    "student": names.get(result.student_id, ""),
                     "intermediate_result": result.intermediate_result,
                     "testing_result": result.testing_result,
                     "participation_status": result.participation_status,
                 }
             )
         rows.sort(key=lambda row: row["student"])
+
         if template:
-            students = await StudentService(self.session).list_students(test.group_id, limit=100000)
-            rows = [{"student": student.full_name} for student in students.items]
-            rows.sort(key=lambda row: row["student"])
+            students = (
+                await self.session.scalars(
+                    select(Student)
+                    .where(Student.group_id == test.group_id)
+                    .order_by(Student.full_name)
+                )
+            ).all()
+            rows = [{"student": s.full_name} for s in students]
+
         from starlette.concurrency import run_in_threadpool
 
         from app.modules.reports.documents import report_docx, report_pdf
 
-        return await run_in_threadpool(report_pdf if pdf else report_docx, context, rows, template)
+        return await run_in_threadpool(report_pdf if pdf else report_docx, ctx, rows, template)
+
+    # ------------------------------------------------------------------
+    #  Schedule  (period-scoped, bulk)
+    # ------------------------------------------------------------------
 
     async def schedule(self, period_id, actor, department_id=None, signatory=""):
-        from app.core.enums import UserRole
         from app.core.permissions import PLANNERS, require_role
 
         require_role(actor, PLANNERS | {UserRole.DEPARTMENT_HEAD, UserRole.TEACHER})
         period = await PeriodService(self.session).get_by_id(period_id)
+
+        # 1) Load all tests with relationships in one query
+        tests = await TestingService(self.session).list_all_by_period(period_id)
+
+        # 2) Batch-load supplementary data
+        departments = await self._load_all_departments()
+
+        dept_ids: set[int] = set()
+        for test in tests:
+            if test.discipline and test.discipline.department_id:
+                dept_ids.add(test.discipline.department_id)
+            group = test.group
+            if group:
+                program = group.program if hasattr(group, "program") else None
+                start_id = group.department_id or (program.faculty_id if program else None)
+                cur = departments.get(start_id) if start_id else None
+                while cur:
+                    dept_ids.add(cur.id)
+                    cur = departments.get(cur.parent_id) if cur.parent_id else None
+        heads = await self._load_heads_by_department(dept_ids)
+
+        # Pre-compute department subtree if filtering by department
+        subtree: set[int] | None = None
+        if department_id:
+            from app.modules.departments.service import DepartmentService
+
+            subtree = await DepartmentService(self.session).subtree_ids(department_id)
+
         rows = []
-        offset = 0
-        while True:
-            page = await TestingService(self.session).list_by_period(period_id, offset, 100)
-            if not page.items:
-                break
-            for test in page.items:
-                if (
-                    test.status == KnowledgeTestStatus.CANCELLED
-                    or test.agreement_status != "AGREED"
-                ):
+        for test in tests:
+            if test.status == KnowledgeTestStatus.CANCELLED or test.agreement_status != "AGREED":
+                continue
+            try:
+                await TestingWorkflow(self.session).get_test(test.id, actor)
+            except ForbiddenError:
+                continue
+            # Department filter (pure in-memory thanks to eager loading)
+            if subtree is not None:
+                if not test.group or test.group.department_id not in subtree:
                     continue
-                try:
-                    await TestingWorkflow(self.session).get_test(test.id, actor)
-                except ForbiddenError:
-                    continue
-                if department_id:
-                    group = await GroupService(self.session).get_by_id(test.group_id)
-                    if group.department_id not in await DepartmentService(self.session).subtree_ids(
-                        department_id
-                    ):
-                        continue
-                context = await self.context(test)
-                rows.append(
-                    [
-                        str(len(rows) + 1),
-                        context["group"],
-                        str(context["program"] or ""),
-                        context["discipline"],
-                        context["department"],
-                        context["teacher"],
-                        test.scheduled_at.replace(tzinfo=UTC)
-                        .astimezone(MOSCOW)
-                        .strftime("%d.%m.%Y %H:%M")
-                        if test.scheduled_at
-                        else "",
-                        test.room or "",
-                    ]
-                )
-            offset += len(page.items)
+
+            ctx = self._build_context(test, departments, heads)
+            rows.append(
+                [
+                    str(len(rows) + 1),
+                    ctx["group"],
+                    str(ctx["program"] or ""),
+                    ctx["discipline"],
+                    ctx["department"],
+                    ctx["teacher"],
+                    test.scheduled_at.replace(tzinfo=UTC)
+                    .astimezone(MOSCOW)
+                    .strftime("%d.%m.%Y %H:%M")
+                    if test.scheduled_at
+                    else "",
+                    test.room or "",
+                ]
+            )
+
         rows.sort(key=lambda row: (row[1], row[6]))
         for index, row in enumerate(rows, 1):
             row[0] = str(index)
+
         from starlette.concurrency import run_in_threadpool
 
         from app.modules.reports.documents import schedule_pdf

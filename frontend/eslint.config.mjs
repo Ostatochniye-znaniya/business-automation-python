@@ -7,6 +7,7 @@ export default defineConfig([
   globalIgnores([".next/**", "node_modules/**", "next-env.d.ts"]),
   {
     rules: {
+      "@typescript-eslint/no-explicit-any": "error",
       "@next/next/no-img-element": "off",
       "react-hooks/set-state-in-effect": "off",
     },

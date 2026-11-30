@@ -140,3 +140,116 @@ export function homeFor(role: string) {
     )[role] || "/guest"
   );
 }
+
+export type Order = {
+  id?: number;
+  title: string;
+  number: string | null;
+  year: string;
+  semester: string;
+  date: string;
+  draft: boolean;
+  period_id: number | null;
+  details: Record<string, string>;
+};
+
+export type Summary = {
+  id: number;
+  name: string;
+  groups: { required: number; actual: number };
+  disciplines: { required: number; actual: number };
+  reports: {
+    electronic_submitted: number;
+    electronic_with_issues: number;
+    paper_submitted: number;
+    paper_with_issues: number;
+  };
+  all_submitted: boolean;
+};
+
+export type AccessRequest = {
+  id: number;
+  user_id: number;
+  requested_role: string;
+  reason: string;
+  status: string;
+};
+
+export type Audit = {
+  id: number;
+  actor_id: number;
+  created_at: string;
+  action: string;
+  entity_id: number | null;
+};
+
+export type RoleChange = {
+  actor_name: string;
+  created_at: string;
+  previous_role: string;
+  new_role: string;
+};
+
+export const periodStatuses = { DRAFT: "Черновик", OPEN: "Открыт", CLOSED: "Закрыт" };
+
+export type AdminCheck = {
+  id: number;
+  group_name: string;
+  discipline_name: string;
+  period_name: string;
+  period_status: keyof typeof periodStatuses;
+  teacher_name: string | null;
+  scheduled_at: string | null;
+  room: string | null;
+  status: string;
+  agreement_status: string;
+  agreement_comment: string | null;
+  electronic_status: string;
+  electronic_comment: string | null;
+  paper_status: string;
+  paper_comment: string | null;
+  stage: string;
+};
+
+export type Change = {
+  group_id: number;
+  period_id: number;
+  recommended: boolean;
+  expected_version: number;
+};
+
+export type Overview = Group & {
+  recommendations: {
+    period_id: number;
+    recommended: boolean;
+    version: number;
+  }[];
+  enrolled_period_ids: number[];
+  testings: {
+    period_id: number;
+    discipline_name: string;
+    status: string;
+    scheduled_at: string | null;
+  }[];
+};
+
+export type Program = {
+  id: number;
+  name: string;
+  code: string | null;
+  faculty_id: number;
+};
+
+export type History = {
+  period_name: string;
+  changed_by_name: string;
+  changed_at: string;
+  recommended: boolean;
+};
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  limit: number;
+}

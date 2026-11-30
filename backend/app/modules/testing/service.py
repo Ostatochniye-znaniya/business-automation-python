@@ -2,9 +2,10 @@ from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.core.paginated import PaginatedResponse
 from app.core.exceptions import NotFoundError
+from app.core.paginated import PaginatedResponse
 from app.modules.disciplines.models import Discipline
 from app.modules.groups.models import GroupPeriod, StudyGroup
 from app.modules.periods.models import TestingPeriod
@@ -58,6 +59,24 @@ class TestingService:
             raise NotFoundError("KnowledgeTest not found")
         return entity
 
+    async def get_by_id_with_relations(self, entity_id: int) -> KnowledgeTest:
+        """Fetch a single test with eager-loaded relationships."""
+        query = (
+            select(KnowledgeTest)
+            .options(
+                selectinload(KnowledgeTest.group).selectinload(StudyGroup.program),
+                selectinload(KnowledgeTest.discipline).selectinload(Discipline.department),
+                selectinload(KnowledgeTest.period),
+                selectinload(KnowledgeTest.teacher),
+                selectinload(KnowledgeTest.reports_list),
+            )
+            .where(KnowledgeTest.id == entity_id)
+        )
+        entity = await self.session.scalar(query)
+        if entity is None:
+            raise NotFoundError("KnowledgeTest not found")
+        return entity
+
     async def list_by_period(
         self, period_id: int, offset: int = 0, limit: int = 100
     ) -> PaginatedResponse:
@@ -71,6 +90,44 @@ class TestingService:
             offset=offset,
             limit=limit,
         )
+
+    async def list_by_period_with_relations(
+        self, period_id: int, offset: int = 0, limit: int = 100
+    ) -> PaginatedResponse:
+        """Fetch tests with eager-loaded relationships — group, discipline, period, teacher, reports."""
+        from app.core.paginated import paginate
+
+        return await paginate(
+            self.session,
+            select(KnowledgeTest)
+            .options(
+                selectinload(KnowledgeTest.group).selectinload(StudyGroup.program),
+                selectinload(KnowledgeTest.discipline).selectinload(Discipline.department),
+                selectinload(KnowledgeTest.period),
+                selectinload(KnowledgeTest.teacher),
+                selectinload(KnowledgeTest.reports_list),
+            )
+            .where(KnowledgeTest.period_id == period_id)
+            .order_by(KnowledgeTest.id),
+            offset=offset,
+            limit=limit,
+        )
+
+    async def list_all_by_period(self, period_id: int) -> list[KnowledgeTest]:
+        """Fetch ALL tests for a period with eager-loaded relationships, no pagination."""
+        result = await self.session.execute(
+            select(KnowledgeTest)
+            .options(
+                selectinload(KnowledgeTest.group).selectinload(StudyGroup.program),
+                selectinload(KnowledgeTest.discipline).selectinload(Discipline.department),
+                selectinload(KnowledgeTest.period),
+                selectinload(KnowledgeTest.teacher),
+                selectinload(KnowledgeTest.reports_list),
+            )
+            .where(KnowledgeTest.period_id == period_id)
+            .order_by(KnowledgeTest.id)
+        )
+        return list(result.scalars().all())
 
     async def create(self, data: KnowledgeTestCreate, actor: UserRead) -> KnowledgeTest:
         from app.core.enums import KnowledgeTestStatus
