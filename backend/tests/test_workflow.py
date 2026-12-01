@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 from zipfile import ZipFile
 
 import pytest
+from docx import Document
 from pypdf import PdfReader
 
 from app.core.config import get_settings
@@ -691,8 +692,6 @@ async def test_order_date_validation_and_paper_policy(client, workflow):
 
 
 async def test_report_templates_before_results_and_scoped_download(client, workflow):
-    from docx import Document
-
     identifier = await prepare_test(client, workflow)
     from app.modules.testing.models import KnowledgeTest
 
@@ -712,6 +711,81 @@ async def test_report_templates_before_results_and_scoped_download(client, workf
     assert (
         await client.get(f"/api/exports/report/{identifier}.docx?template=true")
     ).status_code == 403
+
+
+REPORT_GRADE_COLUMNS = (
+    "Результаты промежуточной аттестации",
+    "Результаты тестирования",
+)
+REPORT_FORM_TOTALS = (
+    "Всего в группе: 6 (чел.)",
+    "Прошли тестирование: 1 (чел.)",
+    "Не допущены к тестированию: 2 (чел.)",
+    "Не явилось на тестирование: 3 (чел.)",
+)
+
+
+@pytest.fixture
+async def completed_report_check(client, workflow):
+    identifier = await prepare_agreed_test(client, workflow)
+    session = workflow["session"]
+    session.add_all(
+        [Student(id=index, full_name=f"Студент {index}", group_id=1) for index in range(2, 7)]
+    )
+    await session.commit()
+
+    results = [
+        ("PASSED", 4, 3),
+        ("NOT_ADMITTED", 2, None),
+        ("NOT_ADMITTED", 3, None),
+        ("ABSENT", 5, None),
+        ("ABSENT", 4, None),
+        ("ABSENT", 3, None),
+    ]
+    for student_id, (status, intermediate_grade, testing_grade) in enumerate(results, 1):
+        response = await client.put(
+            "/api/results",
+            json={
+                "knowledge_test_id": identifier,
+                "student_id": student_id,
+                "participation_status": status,
+                "intermediate_result": intermediate_grade,
+                "testing_result": testing_grade,
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    completed = await client.post(f"/api/results/complete/{identifier}")
+    assert completed.status_code == 200, completed.text
+    return identifier
+
+
+async def test_filled_docx_report_exports_grade_columns_and_totals(client, completed_report_check):
+    response = await client.get(f"/api/exports/report/{completed_report_check}.docx")
+    assert response.status_code == 200, response.text
+
+    document = Document(io.BytesIO(response.content))
+    table = document.tables[0]
+    grade_columns = table.rows[6].cells[2:4]
+    assert tuple(" ".join(cell.text.split()) for cell in grade_columns) == REPORT_GRADE_COLUMNS
+    assert len(table.rows[7:-4]) == 6
+    first_student = table.rows[7].cells
+    assert first_student[1].text == "Студент"
+    assert [float(cell.text) for cell in first_student[2:4]] == [4, 3]
+    assert tuple(row.cells[0].text for row in table.rows[-4:]) == REPORT_FORM_TOTALS
+
+
+async def test_filled_pdf_report_exports_grade_columns_and_totals(client, completed_report_check):
+    response = await client.get(f"/api/exports/report/{completed_report_check}.pdf")
+    assert response.status_code == 200, response.text
+
+    pdf = PdfReader(io.BytesIO(response.content))
+    text = " ".join(" ".join(page.extract_text() for page in pdf.pages).split())
+    assert " ".join(REPORT_GRADE_COLUMNS) in text
+    first_student_grades = text.partition("Студент ")[2].split()[:2]
+    assert [float(grade) for grade in first_student_grades] == [4, 3]
+    for total in REPORT_FORM_TOTALS:
+        assert total in text
 
 
 async def test_department_cycles_and_references(client, workflow):
