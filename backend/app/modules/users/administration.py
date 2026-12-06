@@ -1,13 +1,19 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, UploadFile
+from fastapi import APIRouter, Depends, Path, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
 from app.modules.users import administration_service
 from app.modules.users.dependencies import get_current_user
-from app.modules.users.schemas import AccessDecision, AccessRequestCreate, UserCreate, UserRead
+from app.modules.users.schemas import (
+    AccessDecision,
+    AccessRequestCreate,
+    RoleChangeRead,
+    UserCreate,
+    UserRead,
+)
 
 router = APIRouter(prefix="/administration", tags=["administration"])
 Session = Annotated[AsyncSession, Depends(get_db_session)]
@@ -37,6 +43,17 @@ async def create_user(data: UserCreate, session: Session, actor: Actor):
 @router.put("/users/{user_id}", response_model=UserRead)
 async def update_user(user_id: int, data: UserCreate, session: Session, actor: Actor):
     return await administration_service.update_user(user_id, data, session, actor)
+
+
+@router.get("/users/{user_id}/role-history")
+async def role_history(
+    user_id: Annotated[int, Path(gt=0)],
+    session: Session,
+    actor: Actor,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+) -> list[RoleChangeRead]:
+    return await administration_service.role_history(user_id, session, actor, offset, limit)
 
 
 @router.delete("/users/{user_id}", status_code=204)

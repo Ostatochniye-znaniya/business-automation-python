@@ -21,6 +21,43 @@ type Audit = {
   action: string;
   entity_id: number | null;
 };
+type RoleChange = {
+  actor_name: string;
+  created_at: string;
+  previous_role: string;
+  new_role: string;
+};
+
+function RoleHistory({ userId }: { userId: number }) {
+  const history = useList<RoleChange>(`/administration/users/${userId}/role-history`);
+  return (
+    <section aria-labelledby="role-history-heading">
+      <h3 id="role-history-heading">История ролей</h3>
+      <Notice text={history.error} error />
+      {history.loading && <Notice text="Загружаем историю ролей…" />}
+      {!history.loading && !history.error && (
+        history.data.length > 0 ? (
+          <Table
+            data={history.data}
+            columns={[
+              {
+                header: "Когда (Москва)",
+                accessor: (row) =>
+                  new Date(row.created_at).toLocaleString("ru-RU", {
+                    timeZone: "Europe/Moscow",
+                  }),
+              },
+              { header: "Кто изменил", accessor: "actor_name" },
+              { header: "Прежняя роль", accessor: (row) => roles[row.previous_role] },
+              { header: "Новая роль", accessor: (row) => roles[row.new_role] },
+            ]}
+          />
+        ) : <Notice text="Изменений роли пока нет." />
+      )}
+    </section>
+  );
+}
+
 const blank = () =>
   ({
     full_name: "",
@@ -48,7 +85,8 @@ export default function AccessPage() {
     >(null),
     [search, setSearch] = useState(""),
     [role, setRole] = useState(""),
-    [importStatus, setImportStatus] = useState("");
+    [importStatus, setImportStatus] = useState(""),
+    [roleHistoryVersion, setRoleHistoryVersion] = useState(0);
   const action = useAction();
 
   function applyAuditFilters() {
@@ -130,6 +168,7 @@ export default function AccessPage() {
               <Button
                 title="Изменить"
                 color="btn-blue"
+                disabled={users.loading || action.busy}
                 onClick={() => setEditing({ ...row })}
               />
             ),
@@ -293,6 +332,7 @@ export default function AccessPage() {
         title="Карточка сотрудника"
         onClose={() => setEditing(null)}
       >
+        <Notice text={action.notice} error={action.failed} />
         {editing && (
           <form
             className="form-grid"
@@ -300,18 +340,20 @@ export default function AccessPage() {
               event.preventDefault();
               action.run(async () => {
                 const { id, ...data } = editing;
-                await request(
+                const saved = await request<User>(
                   `/administration/users${id ? "/" + id : ""}`,
                   id ? "PUT" : "POST",
                   data,
                 );
-                setEditing(null);
+                setEditing((current) =>
+                  current && current.id === id ? (id ? saved : null) : current,
+                );
+                setRoleHistoryVersion((version) => version + 1);
                 users.reload();
                 audit.reload();
               });
             }}
           >
-            <Notice text={action.notice} error={action.failed} />
             {(["full_name", "external_id", "email", "position"] as const).map(
               (key, index) => (
                 <label key={key}>
@@ -383,6 +425,9 @@ export default function AccessPage() {
               Сохранить сотрудника
             </button>
           </form>
+        )}
+        {editing?.id && (
+          <RoleHistory key={`${editing.id}:${roleHistoryVersion}`} userId={editing.id} />
         )}
       </Modal>
     </Page>

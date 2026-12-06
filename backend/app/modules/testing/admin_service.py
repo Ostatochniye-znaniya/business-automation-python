@@ -11,7 +11,12 @@ from app.modules.groups.models import StudyGroup
 from app.modules.periods.models import TestingPeriod
 from app.modules.reports.models import Report
 from app.modules.testing.models import KnowledgeTest
-from app.modules.testing.schemas import AdminCheckRead, AdminChecksPage
+from app.modules.testing.schemas import (
+    AdminCheckRead,
+    AdminChecksPage,
+    AgreementFilter,
+    ElectronicReportFilter,
+)
 from app.modules.users.models import User
 from app.modules.users.schemas import UserRead
 
@@ -106,6 +111,8 @@ class AdminCheckService:
         search: str | None,
         period_id: int | None,
         status: KnowledgeTestStatus | None,
+        agreement_status: AgreementFilter | None = None,
+        electronic_status: ElectronicReportFilter | None = None,
         offset: int,
         limit: int,
     ) -> AdminChecksPage:
@@ -122,6 +129,22 @@ class AdminCheckService:
             query = query.where(KnowledgeTest.period_id == period_id)
         if status is not None:
             query = query.where(KnowledgeTest.status == status)
+        if agreement_status == "UNSCHEDULED":
+            query = query.where(KnowledgeTest.scheduled_at.is_(None))
+        elif agreement_status is not None:
+            query = query.where(
+                KnowledgeTest.scheduled_at.is_not(None),
+                KnowledgeTest.agreement_status == agreement_status,
+            )
+        if electronic_status == "MISSING":
+            query = query.where(
+                or_(
+                    Report.electronic_status.is_(None),
+                    Report.electronic_status.in_(("", "MISSING", "DRAFT")),
+                )
+            )
+        elif electronic_status is not None:
+            query = query.where(Report.electronic_status == electronic_status)
         total = await self.session.scalar(query.with_only_columns(func.count()))
         result = await self.session.execute(
             query.order_by(KnowledgeTest.id.desc()).offset(offset).limit(limit)

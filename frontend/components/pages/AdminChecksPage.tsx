@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Eye } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import Page, { Notice } from "@/components/Page";
-import Button from "@/components/button/Button";
 import Modal from "@/components/modal/Modal";
 import Pagination from "@/components/pagination/Pagination";
 import Table from "@/components/table/Table";
@@ -33,7 +33,20 @@ type ChecksPage = { items: AdminCheck[]; total: number };
 type CheckResponse<T> = { path: string; data: T } | { path: string; error: string };
 
 const pageSize = 10;
+const searchDelayMs = 300;
 const checkStatuses = ["PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"];
+const agreementStatuses: Record<string, string> = {
+  UNSCHEDULED: "Дата не назначена",
+  PROPOSED: "Ожидает согласования",
+  AGREED: "Дата согласована",
+  REJECTED: "Дата отклонена",
+};
+const electronicStatuses: Record<string, string> = {
+  MISSING: "Не сдан",
+  SUBMITTED: "На рассмотрении",
+  APPROVED: "Принят",
+  REJECTED: "Возвращён",
+};
 const periodStatuses = { DRAFT: "Черновик", OPEN: "Открыт", CLOSED: "Закрыт" };
 const dateFormat = new Intl.DateTimeFormat("ru-RU", {
   dateStyle: "short",
@@ -61,8 +74,6 @@ function CheckDetails({ id, onClose }: { id: number; onClose: () => void }) {
   const response = useCheckRequest<AdminCheck>(`/administration/checks/${id}`);
   const check = response && "data" in response ? response.data : undefined;
   const error = response && "error" in response ? response.error : "";
-  const agreement = check?.agreement_status;
-  const agreementLabel = agreement === "REJECTED" ? "Дата отклонена" : statuses[agreement ?? ""];
   return (
     <Modal open title={`Проверка №${id}`} onClose={onClose}>
       <Notice text={error} error />
@@ -92,12 +103,16 @@ function CheckDetails({ id, onClose }: { id: number; onClose: () => void }) {
             <dd>{check.room || "Не указана"}</dd>
             <dt>Согласование даты</dt>
             <dd>
-              {check.scheduled_at ? agreementLabel ?? agreement : "Дата не назначена"}
+              {check.scheduled_at
+                ? agreementStatuses[check.agreement_status] ?? check.agreement_status
+                : agreementStatuses.UNSCHEDULED}
               {check.agreement_comment && <p>{check.agreement_comment}</p>}
             </dd>
             <dt>Электронный отчёт</dt>
             <dd>
-              {statuses[check.electronic_status] ?? check.electronic_status}
+              {electronicStatuses[check.electronic_status]
+                ?? statuses[check.electronic_status]
+                ?? check.electronic_status}
               {check.electronic_comment && <p>{check.electronic_comment}</p>}
             </dd>
             <dt>Бумажный отчёт</dt>
@@ -117,6 +132,7 @@ export default function AdminChecksPage() {
   const [filters, setFilters] = useState("");
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const searchTimer = useRef<number | undefined>(undefined);
   const params = new URLSearchParams(filters);
   params.set("offset", String((page - 1) * pageSize));
   params.set("limit", String(pageSize));
@@ -124,22 +140,38 @@ export default function AdminChecksPage() {
   const result = response && "data" in response ? response.data : undefined;
   const error = response && "error" in response ? response.error : "";
 
+  useEffect(() => () => window.clearTimeout(searchTimer.current), []);
+
+  function applyFilters(form: HTMLFormElement) {
+    const nextFilters = new URLSearchParams();
+    for (const [key, value] of new FormData(form)) {
+      const filter = String(value).trim();
+      if (filter) nextFilters.set(key, filter);
+    }
+    setFilters(nextFilters.toString());
+    setPage(1);
+  }
+
   return (
     <Page title="Проверки">
       <form
         className="form-grid"
+        onChange={(event) => {
+          window.clearTimeout(searchTimer.current);
+          const form = event.currentTarget;
+          if (event.target instanceof HTMLInputElement) {
+            searchTimer.current = window.setTimeout(() => applyFilters(form), searchDelayMs);
+          } else {
+            applyFilters(form);
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const nextFilters = new URLSearchParams();
-          for (const key of ["search", "period_id", "status"]) {
-            const value = String(form.get(key) ?? "").trim();
-            if (value) nextFilters.set(key, value);
-          }
-          setFilters(nextFilters.toString());
-          setPage(1);
+          window.clearTimeout(searchTimer.current);
+          applyFilters(event.currentTarget);
         }}
         onReset={() => {
+          window.clearTimeout(searchTimer.current);
           setFilters("");
           setPage(1);
         }}
@@ -166,7 +198,26 @@ export default function AdminChecksPage() {
             ))}
           </select>
         </label>
-        <button type="submit" className="btn btn-blue">Найти</button>
+        <label>
+          Согласование даты
+          <select name="agreement_status">
+            <option value="">Любое согласование</option>
+            {Object.entries(agreementStatuses).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Электронный отчёт
+          <select name="electronic_status">
+            <option value="">Любое состояние</option>
+            {Object.entries(electronicStatuses).map(([value, label]) => (
+              <option key={value} value={value}>
+                {value === "MISSING" ? "Не сдан (включая черновики)" : label}
+              </option>
+            ))}
+          </select>
+        </label>
         <button type="reset" className={`btn ${styles.reset}`}>Сбросить</button>
       </form>
       <Notice text={periods.error} error />
@@ -187,11 +238,16 @@ export default function AdminChecksPage() {
                 {
                   header: "Карточка",
                   accessor: (check) => (
-                    <Button
-                      title={`Открыть №${check.id}`}
-                      color="btn-blue"
+                    <button
+                      type="button"
+                      className={`btn btn-blue ${styles.viewButton}`}
+                      aria-label={`Посмотреть проверку №${check.id}`}
+                      aria-haspopup="dialog"
+                      title={`Посмотреть проверку №${check.id}`}
                       onClick={() => setSelectedId(check.id)}
-                    />
+                    >
+                      <Eye size={20} aria-hidden="true" />
+                    </button>
                   ),
                 },
               ]}

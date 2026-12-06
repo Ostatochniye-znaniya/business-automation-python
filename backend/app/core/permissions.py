@@ -28,13 +28,20 @@ async def require_department(session: AsyncSession, actor: UserRead, department_
         raise ForbiddenError("Данные относятся к другому подразделению")
 
 
-def audit(session: AsyncSession, actor: UserRead, action: str, entity_id: int | None = None):
+def audit(
+    session: AsyncSession,
+    actor: UserRead,
+    action: str,
+    entity_id: int | None = None,
+    *,
+    details: dict[str, str] | None = None,
+):
     session.add(
         AuditEvent(
             actor_id=actor.id,
             action=action,
             entity_id=entity_id,
-            details={},
+            details=details or {},
             created_at=datetime.now(UTC).replace(tzinfo=None),
         )
     )

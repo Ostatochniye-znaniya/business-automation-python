@@ -8,7 +8,15 @@ from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.permissions import MANAGERS, audit, require_role
 from app.modules.departments.models import Department
 from app.modules.users.models import AccessRequest, AuditEvent, ImportLog, User
-from app.modules.users.schemas import AccessDecision, AccessRequestCreate, UserCreate, UserRead
+from app.modules.users.schemas import (
+    AccessDecision,
+    AccessRequestCreate,
+    RoleChangeRead,
+    UserCreate,
+    UserRead,
+)
+
+ROLE_CHANGE_ACTION = "user.role_change"
 
 
 async def current_user(actor: UserRead):
@@ -26,11 +34,55 @@ async def users(session: AsyncSession, actor: UserRead, offset: int = 0, limit: 
     )
 
 
+async def role_history(
+    user_id: int, session: AsyncSession, actor: UserRead, offset: int, limit: int
+) -> list[RoleChangeRead]:
+    require_role(actor, MANAGERS)
+    if await session.get(User, user_id) is None:
+        raise NotFoundError("Сотрудник не найден")
+    rows = await session.execute(
+        select(AuditEvent, User.full_name)
+        .join(User, User.id == AuditEvent.actor_id)
+        .where(AuditEvent.action == ROLE_CHANGE_ACTION, AuditEvent.entity_id == user_id)
+        .order_by(AuditEvent.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return [
+        RoleChangeRead(
+            id=event.id,
+            actor_id=event.actor_id,
+            actor_name=actor_name,
+            previous_role=event.details["previous_role"],
+            new_role=event.details["new_role"],
+            created_at=event.created_at.replace(tzinfo=UTC),
+        )
+        for event, actor_name in rows
+    ]
+
+
+def _record_role_change(
+    session: AsyncSession, actor: UserRead, user: User, previous_role: UserRole
+):
+    if previous_role != user.role:
+        audit(
+            session,
+            actor,
+            ROLE_CHANGE_ACTION,
+            user.id,
+            details={"previous_role": previous_role.value, "new_role": user.role.value},
+        )
+
+
 async def save_user(session: AsyncSession, actor: UserRead, data: UserCreate, user_id=None):
     require_role(actor, MANAGERS)
     if actor.role != UserRole.ADMIN and data.role == UserRole.ADMIN:
         raise ValidationError("Назначать администратора может только администратор")
-    user = await session.get(User, user_id) if user_id else User()
+    user = (
+        await session.get(User, user_id, with_for_update=True, populate_existing=True)
+        if user_id
+        else User()
+    )
     if user is None:
         raise NotFoundError("Сотрудник не найден")
     if user_id == actor.id and (not data.is_active or data.role != actor.role):
@@ -43,11 +95,14 @@ async def save_user(session: AsyncSession, actor: UserRead, data: UserCreate, us
         select(User.id).where(User.external_id == data.external_id, User.id != (user_id or 0))
     ):
         raise ConflictError("Табельный номер уже используется")
+    previous_role = user.role
     for key, value in data.model_dump().items():
         setattr(user, key, value)
     session.add(user)
     await session.flush()
     audit(session, actor, "user.save", user.id)
+    if user_id:
+        _record_role_change(session, actor, user, previous_role)
     await session.commit()
     return user
 
@@ -62,7 +117,7 @@ async def update_user(user_id: int, data: UserCreate, session: AsyncSession, act
 
 async def deactivate_user(user_id: int, session: AsyncSession, actor: UserRead):
     require_role(actor, MANAGERS)
-    user = await session.get(User, user_id)
+    user = await session.get(User, user_id, with_for_update=True, populate_existing=True)
     if user is None:
         raise NotFoundError("Сотрудник не найден")
     data = UserCreate.model_validate(UserRead.model_validate(user).model_dump(exclude={"id"}))
@@ -116,7 +171,9 @@ async def decide_access(
         raise NotFoundError("Запрос не найден")
     if request.status != "PENDING":
         raise ConflictError("Запрос уже рассмотрен")
-    user = await session.get(User, request.user_id)
+    user = await session.get(User, request.user_id, with_for_update=True, populate_existing=True)
+    if user is None:
+        raise NotFoundError("Сотрудник не найден")
     if user.role == UserRole.ADMIN and actor.role != UserRole.ADMIN:
         raise ValidationError("Изменять администратора может только администратор")
     if data.approved and user.id == actor.id and request.requested_role != actor.role:
@@ -124,7 +181,9 @@ async def decide_access(
     if data.approved:
         if request.requested_role == UserRole.ADMIN and actor.role != UserRole.ADMIN:
             raise ValidationError("Назначать администратора может только администратор")
+        previous_role = user.role
         user.role = UserRole(request.requested_role)
+        _record_role_change(session, actor, user, previous_role)
     request.status = "APPROVED" if data.approved else "REJECTED"
     request.processed_by_id = actor.id
     request.processed_at = datetime.now(UTC).replace(tzinfo=None)
