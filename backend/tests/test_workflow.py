@@ -302,6 +302,34 @@ async def test_result_preserves_zero_grades(client, workflow):
     assert result["participation_status"] == "PASSED"
 
 
+async def test_sheet_saves_atomically_and_completes(client, workflow):
+    identifier = await prepare_agreed_test(client, workflow)
+    session = workflow["session"]
+    session.add(Student(id=2, full_name="Второй студент", group_id=1))
+    await session.commit()
+    path = f"/api/results/statement/{identifier}"
+    rows = [
+        {"student_id": 1, "participation_status": "PASSED", "testing_result": 0},
+        {"student_id": 2, "participation_status": "PASSED", "testing_result": None},
+    ]
+    invalid = await client.put(path, json={"complete": True, "rows": rows})
+    assert invalid.status_code == 422, invalid.text
+    assert invalid.json()["detail"] == [{
+        "student_id": 2,
+        "row_index": 1,
+        "field": "testing_result",
+        "message": "Укажите результат прошедшего тестирование студента",
+    }]
+    results = await client.get("/api/results", params={"knowledge_test_id": identifier})
+    assert results.json()["items"] == []
+    assert (await client.get(f"/api/testing/{identifier}")).json()["status"] == "PLANNED"
+    rows[1] = {"student_id": 2, "participation_status": "ABSENT", "testing_result": None}
+    saved = await client.put(path, json={"complete": True, "rows": rows})
+    assert saved.status_code == 200, saved.text
+    assert len(saved.json()) == 2
+    assert (await client.get(f"/api/testing/{identifier}")).json()["status"] == "COMPLETED"
+
+
 async def test_result_rejects_student_from_another_group(client, workflow):
     identifier = await prepare_agreed_test(client, workflow)
     session = workflow["session"]

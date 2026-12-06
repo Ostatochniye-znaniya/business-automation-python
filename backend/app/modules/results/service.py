@@ -121,7 +121,7 @@ class ResultService:
             raise ConflictError("Отзовите отчёт с проверки перед изменением результатов")
 
     async def save_statement(
-        self, test_id: int, rows: list[dict[str, Any]], actor: UserRead
+        self, test_id: int, rows: list[dict[str, Any]], actor: UserRead, *, complete: bool = False
     ) -> list[TestResult]:
         test = await self.get_editable_test(test_id, actor)
         await self.require_editable_report(test.id)
@@ -145,8 +145,10 @@ class ResultService:
             for field, value in row.model_dump().items():
                 setattr(result, field, value)
             saved.append(result)
-        test.status = KnowledgeTestStatus.IN_PROGRESS
-        audit(self.session, actor, "result.save_statement", test.id)
+        test.status = (
+            KnowledgeTestStatus.COMPLETED if complete else KnowledgeTestStatus.IN_PROGRESS
+        )
+        audit(self.session, actor, "testing.complete" if complete else "result.save_statement", test.id)
         await self.session.commit()
         return saved
 

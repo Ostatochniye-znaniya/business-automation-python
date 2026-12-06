@@ -25,6 +25,7 @@ class TestResultCreate(TestResultRow):
 
 
 class StatementSave(BaseModel):
+    complete: bool = False
     rows: list[dict[str, Any]] = Field(
         description="Вся ведомость. Каждая строка содержит student_id, participation_status "
         "и оценки intermediate_result и testing_result."

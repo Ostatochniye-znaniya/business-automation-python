@@ -654,6 +654,10 @@ export default function ReportsPage() {
             key={editing.knowledge_test_id}
             testId={editing.knowledge_test_id}
             onSaved={rows.reload}
+            onCompleted={() => {
+              setEditing(null);
+              setSelected(editing);
+            }}
           />
         )}
       </Modal>
