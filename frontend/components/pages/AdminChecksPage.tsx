@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Page, { Notice } from "@/components/Page";
 import Button from "@/components/button/Button";
 import Modal from "@/components/modal/Modal";
@@ -33,6 +33,7 @@ type ChecksPage = { items: AdminCheck[]; total: number };
 type CheckResponse<T> = { path: string; data: T } | { path: string; error: string };
 
 const pageSize = 10;
+const searchDelayMs = 300;
 const checkStatuses = ["PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"];
 const agreementStatuses: Record<string, string> = {
   UNSCHEDULED: "Дата не назначена",
@@ -131,6 +132,7 @@ export default function AdminChecksPage() {
   const [filters, setFilters] = useState("");
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const searchTimer = useRef<number | undefined>(undefined);
   const params = new URLSearchParams(filters);
   params.set("offset", String((page - 1) * pageSize));
   params.set("limit", String(pageSize));
@@ -138,22 +140,38 @@ export default function AdminChecksPage() {
   const result = response && "data" in response ? response.data : undefined;
   const error = response && "error" in response ? response.error : "";
 
+  useEffect(() => () => window.clearTimeout(searchTimer.current), []);
+
+  function applyFilters(form: HTMLFormElement) {
+    const nextFilters = new URLSearchParams();
+    for (const [key, value] of new FormData(form)) {
+      const filter = String(value).trim();
+      if (filter) nextFilters.set(key, filter);
+    }
+    setFilters(nextFilters.toString());
+    setPage(1);
+  }
+
   return (
     <Page title="Проверки">
       <form
         className="form-grid"
+        onChange={(event) => {
+          window.clearTimeout(searchTimer.current);
+          const form = event.currentTarget;
+          if (event.target instanceof HTMLInputElement) {
+            searchTimer.current = window.setTimeout(() => applyFilters(form), searchDelayMs);
+          } else {
+            applyFilters(form);
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const nextFilters = new URLSearchParams();
-          for (const key of ["search", "period_id", "status", "agreement_status", "electronic_status"]) {
-            const value = String(form.get(key) ?? "").trim();
-            if (value) nextFilters.set(key, value);
-          }
-          setFilters(nextFilters.toString());
-          setPage(1);
+          window.clearTimeout(searchTimer.current);
+          applyFilters(event.currentTarget);
         }}
         onReset={() => {
+          window.clearTimeout(searchTimer.current);
           setFilters("");
           setPage(1);
         }}
@@ -200,7 +218,6 @@ export default function AdminChecksPage() {
             ))}
           </select>
         </label>
-        <button type="submit" className="btn btn-blue">Найти</button>
         <button type="reset" className={`btn ${styles.reset}`}>Сбросить</button>
       </form>
       <Notice text={periods.error} error />
