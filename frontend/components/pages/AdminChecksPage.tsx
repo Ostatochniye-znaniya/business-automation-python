@@ -1,8 +1,8 @@
 "use client";
 
+import { Eye } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Page, { Notice } from "@/components/Page";
-import Button from "@/components/button/Button";
 import Modal from "@/components/modal/Modal";
 import Pagination from "@/components/pagination/Pagination";
 import Table from "@/components/table/Table";
@@ -238,11 +238,16 @@ export default function AdminChecksPage() {
                 {
                   header: "Карточка",
                   accessor: (check) => (
-                    <Button
-                      title={`Открыть №${check.id}`}
-                      color="btn-blue"
+                    <button
+                      type="button"
+                      className={`btn btn-blue ${styles.viewButton}`}
+                      aria-label={`Посмотреть проверку №${check.id}`}
+                      aria-haspopup="dialog"
+                      title={`Посмотреть проверку №${check.id}`}
                       onClick={() => setSelectedId(check.id)}
-                    />
+                    >
+                      <Eye size={20} aria-hidden="true" />
+                    </button>
                   ),
                 },
               ]}
