@@ -118,6 +118,72 @@ async def test_admin_checks_search_filters_and_pagination(client, workflow):
     assert (await client.get(url, params={"search": "%"})).json() == {"items": [], "total": 0}
 
 
+async def test_admin_checks_filter_agreement_and_electronic_report_before_pagination(
+    client, workflow
+):
+    session = workflow["session"]
+    scheduled_at = datetime(2026, 11, 22, 10, 30)
+    session.add_all(
+        [
+            KnowledgeTest(
+                id=check_id,
+                period_id=1,
+                group_id=1,
+                discipline_id=1,
+                scheduled_at=time,
+                agreement_status=state,
+            )
+            for check_id, time, state in (
+                (1, scheduled_at, "AGREED"),
+                (2, scheduled_at, "AGREED"),
+                (3, scheduled_at, "AGREED"),
+                (4, scheduled_at, "AGREED"),
+                (5, scheduled_at, "PROPOSED"),
+                (6, None, "PROPOSED"),
+                (7, scheduled_at, "REJECTED"),
+                (8, scheduled_at, "AGREED"),
+            )
+        ]
+    )
+    await session.flush()
+    session.add_all(
+        Report(knowledge_test_id=check_id, electronic_status=state)
+        for check_id, state in ((2, "DRAFT"), (3, "SUBMITTED"), (4, "REJECTED"), (8, "APPROVED"))
+    )
+    await session.commit()
+    url = "/api/administration/checks"
+
+    params = {
+        "search": "261-001",
+        "period_id": 1,
+        "status": "PLANNED",
+        "agreement_status": "AGREED",
+        "electronic_status": "MISSING",
+        "limit": 1,
+    }
+    first = await client.get(url, params=params)
+    second = await client.get(url, params={**params, "offset": 1})
+    assert first.status_code == second.status_code == 200
+    assert first.json()["total"] == second.json()["total"] == 2
+    assert [row["id"] for row in first.json()["items"]] == [2]
+    assert [row["id"] for row in second.json()["items"]] == [1]
+
+    for filters, check_id in (
+        ({"agreement_status": "PROPOSED"}, 5),
+        ({"agreement_status": "UNSCHEDULED"}, 6),
+        ({"agreement_status": "REJECTED"}, 7),
+        ({"electronic_status": "SUBMITTED"}, 3),
+        ({"electronic_status": "REJECTED"}, 4),
+        ({"electronic_status": "APPROVED"}, 8),
+    ):
+        response = await client.get(url, params=filters)
+        assert response.status_code == 200
+        assert response.json()["total"] == 1
+        assert [row["id"] for row in response.json()["items"]] == [check_id]
+    assert (await client.get(url, params={"agreement_status": "INVALID"})).status_code == 422
+    assert (await client.get(url, params={"electronic_status": "INVALID"})).status_code == 422
+
+
 async def test_admin_check_details_reflect_agreement_and_report_progress(client, workflow):
     session = workflow["session"]
     check = KnowledgeTest(

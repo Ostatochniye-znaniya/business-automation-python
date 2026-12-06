@@ -34,6 +34,18 @@ type CheckResponse<T> = { path: string; data: T } | { path: string; error: strin
 
 const pageSize = 10;
 const checkStatuses = ["PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"];
+const agreementStatuses: Record<string, string> = {
+  UNSCHEDULED: "Дата не назначена",
+  PROPOSED: "Ожидает согласования",
+  AGREED: "Дата согласована",
+  REJECTED: "Дата отклонена",
+};
+const electronicStatuses: Record<string, string> = {
+  MISSING: "Не сдан",
+  SUBMITTED: "На рассмотрении",
+  APPROVED: "Принят",
+  REJECTED: "Возвращён",
+};
 const periodStatuses = { DRAFT: "Черновик", OPEN: "Открыт", CLOSED: "Закрыт" };
 const dateFormat = new Intl.DateTimeFormat("ru-RU", {
   dateStyle: "short",
@@ -61,8 +73,6 @@ function CheckDetails({ id, onClose }: { id: number; onClose: () => void }) {
   const response = useCheckRequest<AdminCheck>(`/administration/checks/${id}`);
   const check = response && "data" in response ? response.data : undefined;
   const error = response && "error" in response ? response.error : "";
-  const agreement = check?.agreement_status;
-  const agreementLabel = agreement === "REJECTED" ? "Дата отклонена" : statuses[agreement ?? ""];
   return (
     <Modal open title={`Проверка №${id}`} onClose={onClose}>
       <Notice text={error} error />
@@ -92,12 +102,16 @@ function CheckDetails({ id, onClose }: { id: number; onClose: () => void }) {
             <dd>{check.room || "Не указана"}</dd>
             <dt>Согласование даты</dt>
             <dd>
-              {check.scheduled_at ? agreementLabel ?? agreement : "Дата не назначена"}
+              {check.scheduled_at
+                ? agreementStatuses[check.agreement_status] ?? check.agreement_status
+                : agreementStatuses.UNSCHEDULED}
               {check.agreement_comment && <p>{check.agreement_comment}</p>}
             </dd>
             <dt>Электронный отчёт</dt>
             <dd>
-              {statuses[check.electronic_status] ?? check.electronic_status}
+              {electronicStatuses[check.electronic_status]
+                ?? statuses[check.electronic_status]
+                ?? check.electronic_status}
               {check.electronic_comment && <p>{check.electronic_comment}</p>}
             </dd>
             <dt>Бумажный отчёт</dt>
@@ -132,7 +146,7 @@ export default function AdminChecksPage() {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           const nextFilters = new URLSearchParams();
-          for (const key of ["search", "period_id", "status"]) {
+          for (const key of ["search", "period_id", "status", "agreement_status", "electronic_status"]) {
             const value = String(form.get(key) ?? "").trim();
             if (value) nextFilters.set(key, value);
           }
@@ -163,6 +177,26 @@ export default function AdminChecksPage() {
             <option value="">Все статусы</option>
             {checkStatuses.map((status) => (
               <option key={status} value={status}>{statuses[status]}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Согласование даты
+          <select name="agreement_status">
+            <option value="">Любое согласование</option>
+            {Object.entries(agreementStatuses).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Электронный отчёт
+          <select name="electronic_status">
+            <option value="">Любое состояние</option>
+            {Object.entries(electronicStatuses).map(([value, label]) => (
+              <option key={value} value={value}>
+                {value === "MISSING" ? "Не сдан (включая черновики)" : label}
+              </option>
             ))}
           </select>
         </label>

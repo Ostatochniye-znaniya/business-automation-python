@@ -1,8 +1,12 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.enums import KnowledgeTestStatus, TestingPeriodStatus
+
+AgreementFilter = Literal["UNSCHEDULED", "PROPOSED", "AGREED", "REJECTED"]
+ElectronicReportFilter = Literal["MISSING", "SUBMITTED", "APPROVED", "REJECTED"]
 
 
 class AdminCheckRead(BaseModel):
