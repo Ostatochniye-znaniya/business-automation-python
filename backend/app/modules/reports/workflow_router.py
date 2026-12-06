@@ -110,6 +110,7 @@ async def download_schedule(faculty_id: int, period_id: int, session: Session, a
         existing_file(schedule.file_key),
         filename=f"schedule-{faculty_id}-{period_id}.pdf",
         media_type="application/pdf",
+        content_disposition_type="inline",
         headers={"X-Content-Type-Options": "nosniff"},
     )
 

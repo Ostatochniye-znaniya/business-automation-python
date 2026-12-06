@@ -49,6 +49,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               href: "/dof/documents",
               icon: FileText,
             },
+            {
+              label: "Графики ПОЗ",
+              href: "/dof/schedules",
+              icon: CalendarDays,
+            },
           ]
         : userData?.role === "DEPARTMENT_RESPONSIBLE"
           ? [

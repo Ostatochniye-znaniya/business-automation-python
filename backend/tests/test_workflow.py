@@ -1477,7 +1477,9 @@ async def test_faculty_schedule_submission_rejection_and_resubmission(client, wo
     assert (await client.get(base + "/file")).status_code == 403
     assert (await client.put(base + "/review", json={"approved": True})).status_code == 403
     workflow["actor"] = UserRead.model_validate(dean)
-    assert (await client.get(base + "/file")).content == original
+    preview = await client.get(base + "/file")
+    assert preview.content == original
+    assert preview.headers["content-disposition"].startswith("inline;")
     assert (
         await client.put(base + "/review", json={"approved": False, "comment": "  "})
     ).status_code == 422
