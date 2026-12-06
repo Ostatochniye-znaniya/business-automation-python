@@ -81,5 +81,10 @@ class FacultyScheduleRead(BaseModel):
     id: int
     faculty_id: int
     period_id: int
+    version: str
     status: str
     comment: str | None
+
+
+class FacultyScheduleReview(ReviewSave):
+    version: str = Field(pattern=r"^[a-f0-9]{64}$")

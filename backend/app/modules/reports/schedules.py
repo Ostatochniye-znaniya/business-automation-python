@@ -47,10 +47,12 @@ class FacultyScheduleService:
             query = query.with_for_update()
         return await self.session.scalar(query)
 
-    async def get(self, faculty_id, period_id, actor):
+    async def get(self, faculty_id, period_id, actor, *, version=None):
         schedule = await self.current(faculty_id, period_id, actor)
         if schedule is None:
             raise NotFoundError("График ещё не загружен")
+        if version is not None and version != schedule.version:
+            raise ConflictError("График обновился. Откройте актуальную версию")
         return schedule
 
     async def upload(self, faculty_id, period_id, filename, content, actor):
@@ -85,6 +87,8 @@ class FacultyScheduleService:
         await PeriodService(self.session).require_editable(period_id)
         if schedule is None:
             raise NotFoundError("График ещё не загружен")
+        if data.version != schedule.version:
+            raise ConflictError("График обновился. Откройте актуальную версию")
         if schedule.status != "SUBMITTED":
             raise ConflictError("На рассмотрении нет новой версии графика")
         if not data.approved and not (data.comment or "").strip():

@@ -1,4 +1,5 @@
 from datetime import datetime
+from hashlib import sha256
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -41,3 +42,7 @@ class FacultySchedule(Base):
     file_key: Mapped[str] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(String(16), default="SUBMITTED")
     comment: Mapped[str | None] = mapped_column(Text)
+
+    @property
+    def version(self) -> str:
+        return sha256(self.file_key.encode()).hexdigest()

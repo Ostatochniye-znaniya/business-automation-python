@@ -16,6 +16,7 @@ from app.modules.reports.files import (
 from app.modules.reports.schedules import FacultyScheduleService
 from app.modules.reports.schemas import (
     FacultyScheduleRead,
+    FacultyScheduleReview,
     ReportDecisionRead,
     ReportMetadata,
     ReportRead,
@@ -172,19 +173,28 @@ async def current_schedule(faculty_id: int, period_id: int, session: Session, ac
 
 
 @router.get("/schedules/{faculty_id}/{period_id}/file")
-async def download_schedule(faculty_id: int, period_id: int, session: Session, actor: Actor):
-    schedule = await FacultyScheduleService(session).get(faculty_id, period_id, actor)
+async def download_schedule(
+    faculty_id: int,
+    period_id: int,
+    session: Session,
+    actor: Actor,
+    version: Annotated[str | None, Query(pattern=r"^[a-f0-9]{64}$")] = None,
+):
+    schedule = await FacultyScheduleService(session).get(
+        faculty_id, period_id, actor, version=version
+    )
     return FileResponse(
         existing_file(schedule.file_key),
         filename=f"schedule-{faculty_id}-{period_id}.pdf",
         media_type="application/pdf",
+        content_disposition_type="inline",
         headers={"X-Content-Type-Options": "nosniff"},
     )
 
 
 @router.put("/schedules/{faculty_id}/{period_id}/review", response_model=FacultyScheduleRead)
 async def review_schedule(
-    faculty_id: int, period_id: int, data: ReviewSave, session: Session, actor: Actor
+    faculty_id: int, period_id: int, data: FacultyScheduleReview, session: Session, actor: Actor
 ):
     return await FacultyScheduleService(session).review(faculty_id, period_id, data, actor)
 

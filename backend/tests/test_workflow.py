@@ -1599,32 +1599,43 @@ async def test_faculty_schedule_submission_rejection_and_resubmission(client, wo
     uploaded = await client.post(base + "/file", files={"file": ("schedule.pdf", original)})
     assert uploaded.status_code == 200, uploaded.text
     assert uploaded.json()["status"] == "SUBMITTED"
-    assert (await client.put(base + "/review", json={"approved": True})).status_code == 403
+    version = uploaded.json()["version"]
+    assert (await client.put(base + "/review", json={"approved": True, "version": version})).status_code == 403
     assert (
         await client.post(base + "/file", files={"file": ("schedule.pdf", corrected)})
     ).status_code == 409
     workflow["actor"] = UserRead.model_validate(foreign_dean)
     assert (await client.get(base)).status_code == 403
     assert (await client.get(base + "/file")).status_code == 403
-    assert (await client.put(base + "/review", json={"approved": True})).status_code == 403
+    assert (await client.put(base + "/review", json={"approved": True, "version": version})).status_code == 403
     workflow["actor"] = UserRead.model_validate(dean)
-    assert (await client.get(base + "/file")).content == original
+    preview = await client.get(base + "/file", params={"version": version})
+    assert preview.content == original
+    assert preview.headers["content-disposition"].startswith("inline;")
     assert (
-        await client.put(base + "/review", json={"approved": False, "comment": "  "})
+        await client.put(base + "/review", json={"approved": False, "version": version, "comment": "  "})
     ).status_code == 422
     rejected = await client.put(
-        base + "/review", json={"approved": False, "comment": " Исправьте даты "}
+        base + "/review", json={"approved": False, "version": version, "comment": " Исправьте даты "}
     )
     assert rejected.json()["status"] == "REJECTED"
     assert rejected.json()["comment"] == "Исправьте даты"
-    assert (await client.put(base + "/review", json={"approved": True})).status_code == 409
+    assert (await client.put(base + "/review", json={"approved": True, "version": version})).status_code == 409
     workflow["actor"] = UserRead.model_validate(responsible)
     replaced = await client.post(base + "/file", files={"file": ("schedule.pdf", corrected)})
     assert replaced.json()["id"] == uploaded.json()["id"]
     assert replaced.json()["status"] == "SUBMITTED" and replaced.json()["comment"] is None
     workflow["actor"] = UserRead.model_validate(dean)
     assert (await client.get(base + "/file")).content == corrected
-    approved = await client.put(base + "/review", json={"approved": True})
+    assert (
+        await client.get(base + "/file", params={"version": version})
+    ).status_code == 409
+    assert (
+        await client.put(base + "/review", json={"approved": True, "version": version})
+    ).status_code == 409
+    approved = await client.put(
+        base + "/review", json={"approved": True, "version": replaced.json()["version"]}
+    )
     assert approved.json()["status"] == "APPROVED"
     workflow["actor"] = UserRead.model_validate(responsible)
     assert (
