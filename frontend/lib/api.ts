@@ -1,5 +1,11 @@
 export const API = "/py/api";
 
+export class ApiError extends Error {
+  constructor(message: string, public readonly detail: unknown) {
+    super(message);
+  }
+}
+
 export async function request<T = unknown>(
   path: string,
   method = "GET",
@@ -21,10 +27,11 @@ export async function request<T = unknown>(
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     const detail = error.detail;
-    throw new Error(
+    throw new ApiError(
       Array.isArray(detail)
         ? detail.map((item) => item.msg).join("; ")
-        : detail || `Ошибка HTTP ${response.status}`,
+        : typeof detail === "string" ? detail : detail?.message || `Ошибка HTTP ${response.status}`,
+      detail,
     );
   }
   return response.status === 204 ? (undefined as T) : response.json();

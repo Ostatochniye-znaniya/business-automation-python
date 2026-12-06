@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
 from app.modules.results.schemas import (
+    ResultSheetSave,
     StatementErrorResponse,
     StatementSave,
     TestResultCreate,
@@ -15,6 +16,15 @@ from app.modules.users.dependencies import get_current_user
 from app.modules.users.schemas import UserRead
 
 router = APIRouter(prefix="/results", tags=["results"])
+
+
+@router.put("/sheet", response_model=list[TestResultRead])
+async def save_sheet(
+    data: ResultSheetSave,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    actor: Annotated[UserRead, Depends(get_current_user)],
+):
+    return await ResultService(session).save_sheet(data, actor)
 
 
 @router.put("", response_model=TestResultRead)

@@ -1,6 +1,7 @@
 from typing import Any
 
 from pydantic import ValidationError as SchemaValidationError
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +11,7 @@ from app.core.permissions import MANAGERS, audit, require_role
 from app.modules.reports.models import Report
 from app.modules.results.models import TestResult
 from app.modules.results.schemas import (
+    ResultSheetSave,
     StatementRowError,
     TestResultCreate,
     TestResultRow,
@@ -202,6 +204,51 @@ class ResultService:
         if errors:
             raise InvalidStatementError(errors)
         return rows
+
+    async def save_sheet(self, data: ResultSheetSave, actor: UserRead) -> list[TestResult]:
+        require_role(actor, MANAGERS | {UserRole.TEACHER})
+        test = await TestingWorkflow(self.session).get_test(data.knowledge_test_id, actor, write=True)
+        if test.status == KnowledgeTestStatus.CANCELLED or test.agreement_status != "AGREED":
+            raise ConflictError("Проверка должна быть согласована с преподавателем")
+        from app.modules.reports.service import ReportService
+
+        reports = await ReportService(self.session).get_by_test(test.id)
+        if reports and reports[0].electronic_status in {"SUBMITTED", "APPROVED"}:
+            raise ConflictError("Отзовите отчёт с проверки перед изменением результатов")
+        students = set((await self.session.scalars(select(Student.id).where(Student.group_id == test.group_id))).all())
+        submitted = [row.student_id for row in data.rows]
+        errors: dict[str, str] = {}
+        for row in data.rows:
+            if row.student_id not in students:
+                errors[str(row.student_id)] = "Студент не относится к группе проверки"
+            elif submitted.count(row.student_id) > 1:
+                errors[str(row.student_id)] = "Строка студента повторяется"
+            elif row.participation_status == ParticipationStatus.PASSED and row.testing_result is None:
+                errors[str(row.student_id)] = "Укажите результат тестирования"
+            elif row.participation_status != ParticipationStatus.PASSED and row.testing_result is not None:
+                errors[str(row.student_id)] = "Для отсутствующего или недопущенного результат не указывается"
+        if students != set(submitted):
+            for student_id in students - set(submitted):
+                errors[str(student_id)] = "Заполните строку студента"
+        if errors:
+            raise HTTPException(status_code=422, detail={"message": "Исправьте ошибки в ведомости", "row_errors": errors})
+        existing = {
+            result.student_id: result
+            for result in await self.get_by_test(test.id, limit=100000)
+        }
+        saved = []
+        for row in data.rows:
+            entity = existing.get(row.student_id)
+            if entity is None:
+                entity = TestResult(knowledge_test_id=test.id, student_id=row.student_id)
+                self.session.add(entity)
+            for key, value in row.model_dump().items():
+                setattr(entity, key, value)
+            saved.append(entity)
+        test.status = KnowledgeTestStatus.COMPLETED if data.complete else KnowledgeTestStatus.IN_PROGRESS
+        audit(self.session, actor, "testing.complete" if data.complete else "result.save_sheet", test.id)
+        await self.session.commit()
+        return saved
 
     async def complete(self, test_id: int, actor: UserRead):
         require_role(actor, MANAGERS | {UserRole.TEACHER})
