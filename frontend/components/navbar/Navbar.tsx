@@ -34,7 +34,7 @@ const Navbar: React.FC<NavbarProps> = ({ linkOptions, avatarUrl }) => {
   const userFullName = userData?.full_name || userData?.email || "";
 
   const displayRole = userStatus?.verbose || "";
-  const displayAvatarUrl = avatarUrl || "/csh/default_avatar.png";
+  const displayAvatarUrl = avatarUrl || "/py/default_avatar.png";
 
   return (
     <>

@@ -1,0 +1,87 @@
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.core.enums import KnowledgeTestStatus, TestingPeriodStatus
+
+
+class AdminCheckRead(BaseModel):
+    id: int
+    group_name: str
+    discipline_name: str
+    period_name: str
+    period_status: TestingPeriodStatus
+    teacher_name: str | None
+    scheduled_at: datetime | None
+    room: str | None
+    status: KnowledgeTestStatus
+    agreement_status: str
+    agreement_comment: str | None
+    electronic_status: str
+    paper_status: str
+    electronic_comment: str | None
+    paper_comment: str | None
+    stage: str
+
+
+class AdminChecksPage(BaseModel):
+    items: list[AdminCheckRead]
+    total: int
+
+
+class KnowledgeTestCreate(BaseModel):
+    period_id: int = Field(gt=0)
+    group_id: int = Field(gt=0)
+    discipline_id: int = Field(gt=0)
+    teacher_id: int | None = Field(default=None, gt=0)
+    status: KnowledgeTestStatus = KnowledgeTestStatus.PLANNED
+    scheduled_at: datetime | None = None
+
+
+class KnowledgeTestRead(KnowledgeTestCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    agreement_status: str = "PROPOSED"
+    agreement_comment: str | None = None
+    room: str | None = None
+
+
+class ScheduleUpdate(BaseModel):
+    scheduled_at: datetime | None = None
+
+
+class ParticipationSave(BaseModel):
+    group_id: int = Field(gt=0)
+    period_id: int = Field(gt=0)
+    participates: bool
+    discipline_ids: list[int] = Field(default_factory=list, max_length=2)
+    reason: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_disciplines(self):
+        if self.participates and (
+            len(self.discipline_ids) != 2 or len(set(self.discipline_ids)) != 2
+        ):
+            raise ValueError("Для участвующей группы выберите две различные дисциплины")
+        if not self.participates and self.discipline_ids:
+            raise ValueError("Для неучаствующей группы дисциплины не выбираются")
+        return self
+
+
+class ParticipationRead(BaseModel):
+    group_id: int
+    period_id: int
+    participates: bool | None = Field(description="null, если решение ещё не сохранено")
+    discipline_ids: list[int] = Field(default_factory=list)
+    reason: str | None = None
+
+
+class AssignmentSave(BaseModel):
+    teacher_id: int = Field(gt=0)
+    scheduled_at: datetime
+    room: str = Field(min_length=1, max_length=100)
+
+
+class AgreementSave(BaseModel):
+    approved: bool
+    comment: str | None = Field(default=None, max_length=2000)

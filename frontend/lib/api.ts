@@ -1,4 +1,4 @@
-export const API = "/csh/api";
+export const API = "/py/api";
 
 export async function request<T = unknown>(
   path: string,

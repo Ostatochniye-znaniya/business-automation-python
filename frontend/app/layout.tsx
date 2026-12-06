@@ -7,7 +7,7 @@ import SessionGate from "@/components/SessionGate";
 export const metadata: Metadata = {
   title: "Остаточные знания",
   description: "Проверка остаточных знаний — Московский Политех",
-  icons: { icon: "/csh/favicon.svg" },
+  icons: { icon: "/py/favicon.svg" },
 };
 export default function RootLayout({
   children,
