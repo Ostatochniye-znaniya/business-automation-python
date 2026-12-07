@@ -5,7 +5,7 @@ import Button from "@/components/button/Button";
 import Dropdown from "@/components/dropdown/Dropdown";
 import Table from "@/components/table/Table";
 import { useList, usePeriod, useAction } from "@/lib/hooks";
-import { Discipline, Group, KnowledgeTest, statuses, User } from "@/lib/types";
+import { Department, Discipline, Group, KnowledgeTest, statuses, User } from "@/lib/types";
 import { request, download } from "@/lib/api";
 export default function PlanningPage({
   mode,
@@ -18,7 +18,8 @@ export default function PlanningPage({
     ),
     groups = useList<Group>("/groups"),
     disciplines = useList<Discipline>("/disciplines"),
-    users = useList<User>("/users");
+    users = useList<User>("/users"),
+    departments = useList<Department>("/departments");
   const eligible = useList<Group>(
     periods.id && ["groups", "disciplines"].includes(mode)
       ? `/workflow/eligible-groups?period_id=${periods.id}`
@@ -35,7 +36,10 @@ export default function PlanningPage({
     [room, setRoom] = useState(""),
     [approved, setApproved] = useState(true),
     [comment, setComment] = useState(""),
-    [signatory, setSignatory] = useState("");
+    [facultyId, setFacultyId] = useState("");
+  const faculties = departments.data.filter(
+    (unit) => unit.type === "FACULTY" || unit.type === "INSTITUTE",
+  );
   const action = useAction(),
     name = (
       list: { id: number; name?: string; full_name?: string }[],
@@ -76,6 +80,7 @@ export default function PlanningPage({
           groups.error ||
           users.error ||
           disciplines.error ||
+          departments.error ||
           periods.error
         }
         error
@@ -337,22 +342,24 @@ export default function PlanningPage({
         </form>
       )}
       <div className="form-grid">
-        <label>
-          Подписант графика
-          <input
-            value={signatory}
-            onChange={(event) => setSignatory(event.target.value)}
-            placeholder="Декан / директор института"
-          />
-        </label>
+        <Dropdown
+          label="Факультет / институт для графика"
+          value={facultyId}
+          onChange={setFacultyId}
+          openUpward
+          options={faculties.map((unit) => ({
+            value: String(unit.id),
+            label: unit.name,
+          }))}
+        />
         <Button
           title="Скачать график PDF"
           color="btn-blue"
-          disabled={!periods.id || action.busy}
+          disabled={!periods.id || !facultyId || action.busy}
           onClick={() =>
             action.run(() =>
               download(
-                `/exports/schedule/${periods.id}.pdf?signatory=${encodeURIComponent(signatory)}`,
+                `/exports/schedule/${periods.id}.pdf?department_id=${encodeURIComponent(facultyId)}`,
                 "schedule.pdf",
               ),
             )

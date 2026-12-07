@@ -47,10 +47,9 @@ async def schedule(
     period_id: int,
     session: Session,
     actor: Actor,
-    department_id: int | None = None,
-    signatory: Annotated[str, Query(max_length=255)] = "",
+    department_id: Annotated[int | None, Query(gt=0)] = None,
 ):
-    content = await ExportService(session).schedule(period_id, actor, department_id, signatory)
+    content = await ExportService(session).schedule(period_id, actor, department_id)
     return Response(
         content,
         media_type="application/pdf",

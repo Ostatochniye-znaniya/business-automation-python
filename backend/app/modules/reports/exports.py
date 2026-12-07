@@ -1,6 +1,6 @@
 from datetime import UTC
 
-from app.core.enums import KnowledgeTestStatus
+from app.core.enums import DepartmentType, KnowledgeTestStatus
 from app.core.exceptions import ForbiddenError, ValidationError
 from app.core.time import MOSCOW
 from app.modules.departments.service import DepartmentService
@@ -165,12 +165,32 @@ class ExportService:
 
         return await run_in_threadpool(report_pdf if pdf else report_docx, context, rows, template)
 
-    async def schedule(self, period_id, actor, department_id=None, signatory=""):
+    async def schedule(self, period_id, actor, department_id=None):
         from app.core.enums import UserRole
         from app.core.permissions import PLANNERS, require_role
 
         require_role(actor, PLANNERS | {UserRole.DEPARTMENT_HEAD, UserRole.TEACHER})
         period = await PeriodService(self.session).get_by_id(period_id)
+        faculty_scope = None
+        signatory = "Декан / Директор __________________ / __________________"
+        if department_id is not None:
+            departments = DepartmentService(self.session)
+            faculty = await departments.get_by_id(department_id)
+            if faculty.type not in {DepartmentType.FACULTY, DepartmentType.INSTITUTE}:
+                raise ValidationError("Для формирования графика выберите факультет или институт")
+            head = await UserService(self.session).get_head(faculty.id, UserRole.DEPARTMENT_HEAD)
+            if head is None or not head.full_name.strip():
+                raise ValidationError(
+                    f"Для подразделения «{faculty.name}» не задан подписант графика"
+                )
+            default_position = (
+                "Декан" if faculty.type == DepartmentType.FACULTY else "Директор института"
+            )
+            position = (head.position or "").strip() or default_position
+            signatory = f"{position} __________________ / {head.full_name.strip()}"
+            faculty_scope = await departments.subtree_ids(faculty.id)
+
+        groups = GroupService(self.session)
         rows = []
         offset = 0
         while tests := await TestingService(self.session).list_by_period(period_id, offset, 100):
@@ -184,12 +204,10 @@ class ExportService:
                     await TestingWorkflow(self.session).get_test(test.id, actor)
                 except ForbiddenError:
                     continue
-                if department_id:
-                    group = await GroupService(self.session).get_by_id(test.group_id)
-                    if group.department_id not in await DepartmentService(self.session).subtree_ids(
-                        department_id
-                    ):
-                        continue
+                if faculty_scope is not None and not await groups.belongs_to_departments(
+                    test.group_id, faculty_scope
+                ):
+                    continue
                 context = await self.context(test)
                 rows.append(
                     [
@@ -219,5 +237,5 @@ class ExportService:
             schedule_pdf,
             f"График проверки остаточных знаний. {period.name}",
             rows,
-            signatory or "Декан / Директор __________________ / __________________",
+            signatory,
         )

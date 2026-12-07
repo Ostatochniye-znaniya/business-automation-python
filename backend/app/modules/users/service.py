@@ -9,12 +9,16 @@ class UserService:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def head_name(self, department_id, role) -> str:
-        person = await self.session.scalar(
+    async def get_head(self, department_id, role) -> User | None:
+        return await self.session.scalar(
             select(User)
             .where(User.department_id == department_id, User.role == role, User.is_active.is_(True))
             .order_by(User.id)
+            .limit(1)
         )
+
+    async def head_name(self, department_id, role) -> str:
+        person = await self.get_head(department_id, role)
         return person.full_name if person else "__________________"
 
     async def get_by_id(self, entity_id: int) -> User:
