@@ -1,0 +1,23 @@
+.summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px 24px;
+  margin: 0 0 20px;
+}
+
+.summary dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.pending summary {
+  cursor: pointer;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+
+.cancel {
+  color: var(--secondary-font-c);
+  background: var(--background-inner-main-element-c);
+  border: 1px solid var(--secondary-border-c);
+}

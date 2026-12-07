@@ -1180,3 +1180,128 @@ async def test_dean_can_read_group_linked_to_faculty_only_via_program(client, wo
     workflow["actor"] = UserRead.model_validate(dean)
     assert (await client.get(f"/api/testing/{test.id}")).status_code == 200
     assert len((await client.get("/api/reports/overview")).json()) == 1
+
+
+@pytest.mark.parametrize("paper_required", [False, True])
+async def test_period_closure_summary_counts_all_pending_stages(client, workflow, paper_required):
+    session = workflow["session"]
+    period = await session.get(Period, 1)
+    period.paper_reports_required = paper_required
+    session.add(
+        Period(
+            id=2, name="Другой семестр", academic_year="2026/2027", semester=2,
+            start_date=period.start_date, end_date=period.end_date,
+        )
+    )
+    await session.flush()
+    session.add_all(
+        KnowledgeTest(id=i, period_id=2 if i == 7 else 1, group_id=1, discipline_id=1, status=s)
+        for i, s in enumerate([
+            KnowledgeTestStatus.PLANNED, KnowledgeTestStatus.IN_PROGRESS,
+            KnowledgeTestStatus.COMPLETED, KnowledgeTestStatus.COMPLETED,
+            KnowledgeTestStatus.COMPLETED, KnowledgeTestStatus.CANCELLED,
+            KnowledgeTestStatus.PLANNED,
+        ], 1)
+    )
+    await session.flush()
+    session.add_all(
+        Report(knowledge_test_id=i, electronic_status=e, paper_status=p)
+        for i, e, p in [
+            (2, "APPROVED", "APPROVED"), (3, "REJECTED", None),
+            (4, "APPROVED", "REJECTED"), (5, "APPROVED", "APPROVED"),
+        ]
+    )
+    await session.commit()
+    workflow["actor"] = workflow["actor"].model_copy(update={"role": UserRole.LPR})
+    response = await client.get("/api/periods/1/closure-summary")
+    assert response.status_code == 200, response.text
+    summary = response.json()
+    assert summary["total_checks"] == 5
+    assert summary["complete_checks"] == (1 if paper_required else 2)
+    assert summary["results_pending"] == 2
+    assert summary["electronic_pending"] == 2
+    assert summary["paper_pending"] == (3 if paper_required else 0)
+    assert summary["paper_reports_required"] == paper_required
+    pending = {row["knowledge_test_id"]: row for row in summary["pending_checks"]}
+    assert set(pending) == ({1, 2, 3, 4} if paper_required else {1, 2, 3})
+    assert pending[1]["group_name"] == "261-001"
+    assert pending[1]["discipline_name"] == "Дисциплина 1"
+    assert pending[2]["reasons"] == ["RESULTS_INCOMPLETE"]
+    assert pending[3]["reasons"] == (
+        ["ELECTRONIC_NOT_APPROVED", "PAPER_NOT_APPROVED"]
+        if paper_required else ["ELECTRONIC_NOT_APPROVED"]
+    )
+    assert (await client.get("/api/periods/1")).json()["status"] == "OPEN"
+
+
+async def test_period_closure_summary_is_not_limited_to_first_page(client, workflow):
+    session = workflow["session"]
+    session.add_all(
+        KnowledgeTest(period_id=1, group_id=1, discipline_id=1) for _ in range(105)
+    )
+    await session.commit()
+    summary = (await client.get("/api/periods/1/closure-summary")).json()
+    assert summary["total_checks"] == len(summary["pending_checks"]) == 105
+    assert summary["results_pending"] == summary["electronic_pending"] == 105
+
+
+@pytest.mark.parametrize("electronic", [None, "DRAFT", "MISSING", "SUBMITTED", "REJECTED"])
+async def test_period_closure_requires_approved_report(client, workflow, electronic):
+    session = workflow["session"]
+    session.add(KnowledgeTest(id=1, period_id=1, group_id=1, discipline_id=1,
+                              status=KnowledgeTestStatus.COMPLETED))
+    await session.flush()
+    session.add(Report(knowledge_test_id=1, electronic_status=electronic, paper_status="APPROVED"))
+    await session.commit()
+    summary = (await client.get("/api/periods/1/closure-summary")).json()
+    assert summary["results_pending"] == summary["paper_pending"] == 0
+    assert summary["pending_checks"][0]["reasons"] == ["ELECTRONIC_NOT_APPROVED"]
+
+
+async def test_period_closure_empty_missing_and_repeated_close(client, workflow):
+    from sqlalchemy import select
+
+    from app.modules.users.models import AuditEvent
+
+    summary = (await client.get("/api/periods/1/closure-summary")).json()
+    assert summary["total_checks"] == summary["complete_checks"] == 0
+    assert summary["pending_checks"] == []
+    assert (await client.get("/api/periods/999/closure-summary")).status_code == 404
+    assert (await client.post("/api/periods/999/close")).status_code == 404
+    before = (await client.get("/api/periods/1")).json()
+    response = await client.post("/api/periods/1/close")
+    assert response.status_code == 200, response.text
+    assert response.json() == {**before, "status": "CLOSED"}
+    assert (await client.post("/api/periods/1/close")).status_code == 409
+    events = (await workflow["session"].scalars(
+        select(AuditEvent).where(AuditEvent.action == "period.close")
+    )).all()
+    assert len(events) == 1 and events[0].entity_id == 1
+    assert (await client.get("/api/periods/1/closure-summary")).json()["period_status"] == "CLOSED"
+
+
+async def test_confirmed_period_closure_with_pending_checks_blocks_writes(client, workflow):
+    session = workflow["session"]
+    session.add(KnowledgeTest(id=1, period_id=1, group_id=1, discipline_id=1))
+    await session.commit()
+    workflow["actor"] = workflow["actor"].model_copy(update={"role": UserRole.LPR})
+    assert (await client.post("/api/periods/1/close")).status_code == 200
+    result = await client.put(
+        "/api/workflow/participation",
+        json={"group_id": 1, "period_id": 1, "participates": False, "reason": "Причина"},
+    )
+    assert result.status_code == 409
+
+
+@pytest.mark.parametrize("role", [UserRole.TEACHER, UserRole.CHAIR_HEAD,
+                                 UserRole.DEPARTMENT_HEAD, UserRole.GUEST])
+async def test_period_closure_is_restricted_to_managers(client, workflow, role):
+    workflow["actor"] = workflow["actor"].model_copy(update={"role": role})
+    assert (await client.get("/api/periods/1/closure-summary")).status_code == 403
+    assert (await client.post("/api/periods/1/close")).status_code == 403
+
+
+async def test_inactive_manager_cannot_read_or_close_period(client, workflow):
+    workflow["actor"] = workflow["actor"].model_copy(update={"is_active": False})
+    assert (await client.get("/api/periods/1/closure-summary")).status_code == 403
+    assert (await client.post("/api/periods/1/close")).status_code == 403

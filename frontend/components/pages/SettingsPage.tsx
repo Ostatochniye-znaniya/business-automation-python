@@ -4,6 +4,7 @@ import Page, { Notice } from "@/components/Page";
 import Button from "@/components/button/Button";
 import Table from "@/components/table/Table";
 import Modal from "@/components/modal/Modal";
+import PeriodClosureDialog from "@/components/PeriodClosureDialog";
 import { useAction, useList, usePeriod } from "@/lib/hooks";
 import { Department, Group, Period } from "@/lib/types";
 import { request } from "@/lib/api";
@@ -26,6 +27,7 @@ export default function SettingsPage() {
     programs = useList<{ id: number; name: string }>("/programs"),
     groups = useList<Group>("/groups");
   const [period, setPeriod] = useState<Partial<Period> | null>(null),
+    [closingPeriod, setClosingPeriod] = useState<Period | null>(null),
     [kind, setKind] = useState("departments"),
     [editing, setEditing] = useState<Record<string, unknown> | null>(null);
   const action = useAction();
@@ -187,6 +189,14 @@ export default function SettingsPage() {
                   color="btn-blue"
                   onClick={() => setPeriod({ ...row })}
                 />
+                {row.status !== "CLOSED" && (
+                  <Button
+                    title="Закрыть семестр"
+                    color="btn-red"
+                    disabled={action.busy}
+                    onClick={() => setClosingPeriod(row)}
+                  />
+                )}
                 <Button
                   title="Удалить"
                   color="btn-red"
@@ -304,7 +314,9 @@ export default function SettingsPage() {
               >
                 <option value="DRAFT">Черновик</option>
                 <option value="OPEN">Открыт</option>
-                <option value="CLOSED">Закрыт</option>
+                {periods.data.find((row) => row.id === period.id)?.status === "CLOSED" && (
+                  <option value="CLOSED">Закрыт</option>
+                )}
               </select>
             </label>
             <label>
@@ -328,6 +340,17 @@ export default function SettingsPage() {
           </form>
         )}
       </Modal>
+      {closingPeriod && (
+        <PeriodClosureDialog
+          key={closingPeriod.id}
+          period={closingPeriod}
+          onClose={() => setClosingPeriod(null)}
+          onClosed={() => {
+            setClosingPeriod(null);
+            periods.reload();
+          }}
+        />
+      )}
       <Modal
         open={!!editing}
         title={current.name}

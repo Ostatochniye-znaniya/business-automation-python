@@ -201,7 +201,8 @@ async def run(output: Path):
                         else {}
                     )
                 )
-                page = await browser.new_page(viewport={"width": 1440, "height": 1000})
+                context = await browser.new_context(viewport={"width": 1440, "height": 1000})
+                page = await context.new_page()
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
 
@@ -485,9 +486,101 @@ async def run(output: Path):
                 await expect(page.locator(".navbar-container")).to_have_css("width", "68px")
                 await page.screenshot(path=str(output / "reports-mobile.png"), full_page=True)
                 assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                await page.set_viewport_size({"width": 1440, "height": 1000})
+                await login(1)
+                filtered_url = (
+                    base + "/admin/checks?search=261-001&period_id=1&status=COMPLETED"
+                    "&agreement_status=AGREED&electronic_status=APPROVED"
+                )
+
+                async def check_saved_filters(target):
+                    for name, value in [
+                        ("search", "261-001"), ("period_id", "1"),
+                        ("status", "COMPLETED"), ("agreement_status", "AGREED"),
+                        ("electronic_status", "APPROVED"),
+                    ]:
+                        await expect(target.locator(f'[name="{name}"]')).to_have_value(value)
+                    await expect(target.get_by_text("Найдено проверок: 1", exact=True)).to_be_visible()
+
+                await page.goto(filtered_url)
+                await check_saved_filters(page)
+                await page.reload()
+                await check_saved_filters(page)
+                other = await page.context.new_page()
+                await other.goto(filtered_url)
+                await check_saved_filters(other)
+                await other.close()
+                await page.screenshot(path=str(output / "checks-saved-filters.png"), full_page=True)
+                await page.get_by_label("Группа или дисциплина").fill("азы")
+                await page.wait_for_url(lambda url: "%D0%B0%D0%B7%D1%8B" in url)
+                await expect(page.get_by_text("Найдено проверок: 1", exact=True)).to_be_visible()
+                await page.reload()
+                await expect(page.get_by_label("Группа или дисциплина")).to_have_value("азы")
+                await page.get_by_role("combobox", name="Статус проверки", exact=True).select_option("PLANNED")
+                await expect(page.get_by_text("Проверки не найдены.", exact=True)).to_be_visible()
+                await page.get_by_role("button", name="Сбросить", exact=True).click()
+                await page.wait_for_url(base + "/admin/checks")
+                await expect(page.get_by_text("Найдено проверок: 3", exact=True)).to_be_visible()
+                for name in ["search", "period_id", "status", "agreement_status", "electronic_status"]:
+                    await expect(page.locator(f'[name="{name}"]')).to_have_value("")
+                await page.evaluate(
+                    "url => window.history.pushState(null, '', url)", filtered_url
+                )
+                await check_saved_filters(page)
+                await page.go_back()
+                await expect(page.get_by_label("Группа или дисциплина")).to_have_value("")
+                await expect(page.get_by_text("Найдено проверок: 3", exact=True)).to_be_visible()
+
+                await page.goto(base + "/lpr/settings")
+                close_requests = []
+                page.on("request", lambda req: close_requests.append(req.url)
+                        if req.method == "POST" and req.url.endswith("/periods/1/close") else None)
+                await page.get_by_role("button", name="Закрыть семестр", exact=True).click()
+                dialog = page.get_by_role("dialog")
+                await expect(dialog.locator("dd")).to_have_text(["3", "1", "2", "2", "0"])
+                await dialog.locator("summary").click()
+                await expect(dialog.locator("tbody tr")).to_have_count(2)
+                await expect(dialog).to_contain_text("Чужая группа")
+                await expect(dialog).to_contain_text("Ведомость не завершена")
+                await expect(dialog).to_contain_text("Бумажные отчёты в этом семестре не требуются.")
+                assert close_requests == []
+                await dialog.get_by_role("button", name="Отмена", exact=True).click()
+                assert close_requests == []
+                policy_response = await page.request.patch(
+                    base + "/api/periods/1/report-policy", data={"paper_reports_required": True}
+                )
+                assert policy_response.ok
+                await page.get_by_role("button", name="Закрыть семестр", exact=True).click()
+                dialog = page.get_by_role("dialog")
+                await expect(dialog.locator("dd")).to_have_text(["3", "1", "2", "2", "2"])
+                await dialog.locator("summary").click()
+                await expect(dialog).to_contain_text("Обязательный бумажный отчёт не принят")
+                await page.screenshot(path=str(output / "period-closure-summary.png"), full_page=True)
+                await page.set_viewport_size({"width": 390, "height": 844})
+                await page.screenshot(path=str(output / "period-closure-mobile.png"), full_page=True)
+                assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                for title in ["Отмена", "Подтвердить закрытие"]:
+                    button = dialog.get_by_role("button", name=title, exact=True)
+                    bounds = await button.bounding_box()
+                    assert bounds and 0 <= bounds["y"] < bounds["y"] + bounds["height"] <= 844
+                await page.set_viewport_size({"width": 1440, "height": 1000})
+                await mutation(
+                    "/periods/1/close",
+                    lambda: dialog.get_by_role("button", name="Подтвердить закрытие").click(),
+                )
+                await expect(dialog).not_to_be_visible()
+                await expect(page.get_by_role("button", name="Закрыть семестр", exact=True)).to_have_count(0)
+                assert len(close_requests) == 1
+                closed = await (await page.request.get(base + "/api/periods/1")).json()
+                assert closed["status"] == "CLOSED"
+                blocked = await page.request.put(
+                    base + "/api/workflow/participation",
+                    data={"group_id": 1, "period_id": 1, "participates": False, "reason": "Тест"},
+                )
+                assert blocked.status == 409
                 assert not errors, errors
                 print(
-                    "Next.js workflow passed: recommendations matrix/history/bulk selection, orders/drafts/PDF, role pages, 8px gaps, dean scope, optional paper, participation, results, upload, DOCX/CSV; no JS errors."
+                    "Next.js workflow passed: saved filters/reload/shared link/reset/back, closure summary/confirmation/optional paper/closed writes, recommendations, orders/PDF, role pages, dean scope, results, upload, DOCX/CSV; no JS errors."
                 )
                 await browser.close()
         except Exception as exc:

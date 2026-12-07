@@ -99,6 +99,20 @@ class PeriodService:
             await self.session.rollback()
             raise ConflictError("Нельзя удалить период: есть связанные данные") from error
 
+    async def close(self, period_id: int, actor) -> TestingPeriod:
+        from app.core.permissions import MANAGERS, audit, require_role
+
+        require_role(actor, MANAGERS)
+        period = await self.session.get(TestingPeriod, period_id, with_for_update=True)
+        if period is None:
+            raise NotFoundError("Период не найден")
+        if period.status == TestingPeriodStatus.CLOSED:
+            raise ConflictError("Семестр уже закрыт")
+        period.status = TestingPeriodStatus.CLOSED
+        audit(self.session, actor, "period.close", period_id)
+        await self.session.commit()
+        return period
+
     async def set_report_policy(self, period_id: int, required: bool, actor) -> TestingPeriod:
         from app.core.permissions import MANAGERS, audit, require_role
         from app.modules.reports.service import ReportService

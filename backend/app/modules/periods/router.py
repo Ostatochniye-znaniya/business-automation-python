@@ -4,13 +4,37 @@ from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.dependencies import get_db_session
+from app.modules.periods.closure import PeriodClosureService
 from app.modules.periods.models import TestingPeriod
-from app.modules.periods.schemas import ReportPolicyUpdate, TestingPeriodCreate, TestingPeriodRead
+from app.modules.periods.schemas import (
+    PeriodClosureSummary,
+    ReportPolicyUpdate,
+    TestingPeriodCreate,
+    TestingPeriodRead,
+)
 from app.modules.periods.service import PeriodService
 from app.modules.users.dependencies import get_current_user
 from app.modules.users.schemas import UserRead
 
 router = APIRouter(prefix="/periods", tags=["periods"])
+
+
+@router.get("/{period_id}/closure-summary", response_model=PeriodClosureSummary)
+async def closure_summary(
+    period_id: Annotated[int, Path(gt=0)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    actor: Annotated[UserRead, Depends(get_current_user)],
+):
+    return await PeriodClosureService(session).summary(period_id, actor)
+
+
+@router.post("/{period_id}/close", response_model=TestingPeriodRead)
+async def close_period(
+    period_id: Annotated[int, Path(gt=0)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    actor: Annotated[UserRead, Depends(get_current_user)],
+):
+    return await PeriodService(session).close(period_id, actor)
 
 
 @router.patch("/{period_id}/report-policy", response_model=TestingPeriodRead)
