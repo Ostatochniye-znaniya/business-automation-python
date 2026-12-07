@@ -376,6 +376,8 @@ async def test_full_report_lifecycle(client, workflow):
     report = await client.post(f"/api/report-workflow/testing/{identifier}")
     assert report.status_code == 201, report.text
     report_id = report.json()["id"]
+    history_url = f"/api/report-workflow/{report_id}/history"
+    assert (await client.get(history_url)).json() == []
     uploaded = await client.post(
         f"/api/report-workflow/{report_id}/file",
         files={"file": ("report.docx", document.content, "application/octet-stream")},
@@ -402,6 +404,14 @@ async def test_full_report_lifecycle(client, workflow):
         json={"approved": False, "comment": "Исправьте подпись"},
     )
     assert rejected.json()["electronic_status"] == "REJECTED"
+    decisions = (await client.get(history_url)).json()
+    assert len(decisions) == 1
+    assert decisions[0]["version"] == "electronic"
+    assert decisions[0]["approved"] is False
+    assert decisions[0]["comment"] == "Исправьте подпись"
+    assert decisions[0]["author_id"] == workflow["users"][0].id
+    assert decisions[0]["author_name"] == workflow["users"][0].full_name
+    assert decisions[0]["created_at"].endswith("Z")
     assert (
         await client.put(
             f"/api/report-workflow/{report_id}/review/electronic", json={"approved": True}
@@ -414,6 +424,7 @@ async def test_full_report_lifecycle(client, workflow):
             files={"file": ("report.docx", document.content, "application/octet-stream")},
         )
     ).status_code == 200
+    assert (await client.get(history_url)).json() == decisions
     workflow["actor"] = UserRead.model_validate(workflow["users"][0])
     approved = await client.put(
         f"/api/report-workflow/{report_id}/review/electronic", json={"approved": True}
@@ -423,6 +434,29 @@ async def test_full_report_lifecycle(client, workflow):
         f"/api/report-workflow/{report_id}/review/paper", json={"approved": True}
     )
     assert final.json()["final_status"] == "COMPLETE"
+    decisions = (await client.get(history_url)).json()
+    assert [(item["version"], item["approved"]) for item in decisions] == [
+        ("electronic", False),
+        ("electronic", True),
+        ("paper", True),
+    ]
+    assert decisions[0]["comment"] == "Исправьте подпись"
+    assert (await client.get(history_url, params={"offset": 1, "limit": 1})).json() == decisions[
+        1:2
+    ]
+    workflow["actor"] = UserRead.model_validate(workflow["users"][2])
+    assert (await client.get(history_url)).json() == decisions
+    workflow["actor"] = UserRead.model_validate(workflow["users"][3])
+    assert (await client.get(history_url)).status_code == 403
+    workflow["actor"] = UserRead.model_validate(workflow["users"][0])
+    assert (await client.post(f"/api/report-workflow/{report_id}/withdraw")).status_code == 200
+    assert (await client.delete(f"/api/report-workflow/{report_id}")).status_code == 204
+    from sqlalchemy import func, select
+
+    from app.modules.reports.models import ReportDecision
+
+    assert await workflow["session"].scalar(select(func.count()).select_from(ReportDecision)) == 0
+    assert (await client.get(history_url)).status_code == 404
 
 
 async def test_closed_period_blocks_changes(client, workflow):
@@ -656,6 +690,10 @@ async def test_dean_reviews_only_own_faculty_reports(client, workflow):
             f"/api/report-workflow/{report_id}/review/electronic", json={"approved": True}
         )
     ).status_code == 200
+    assert (await client.get(f"/api/report-workflow/{report_id}/history")).status_code == 200
+    assert (
+        await client.get(f"/api/report-workflow/{foreign_report.id}/history")
+    ).status_code == 403
     assert (
         await client.put(
             f"/api/report-workflow/{foreign_report.id}/review/electronic", json={"approved": True}

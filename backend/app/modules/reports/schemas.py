@@ -1,9 +1,22 @@
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class ReviewSave(BaseModel):
     approved: bool
     comment: str | None = Field(default=None, max_length=10000)
+
+
+class ReportDecisionRead(BaseModel):
+    id: int
+    author_id: int
+    author_name: str
+    created_at: datetime
+    version: Literal["electronic", "paper"]
+    approved: bool
+    comment: str | None
 
 
 class ReportCreate(BaseModel):

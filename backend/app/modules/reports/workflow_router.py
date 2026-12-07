@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.db.dependencies import get_db_session
 from app.modules.reports.files import existing_file
-from app.modules.reports.schemas import ReportMetadata, ReportRead, ReviewSave
+from app.modules.reports.schemas import ReportDecisionRead, ReportMetadata, ReportRead, ReviewSave
 from app.modules.reports.service import ReportService
 from app.modules.testing.workflow import TestingWorkflow
 from app.modules.users.dependencies import get_current_user
@@ -72,6 +72,17 @@ async def download(report_id: int, session: Session, actor: Actor):
 @router.post("/{report_id}/withdraw", response_model=ReportRead)
 async def withdraw(report_id: int, session: Session, actor: Actor):
     return await ReportService(session).withdraw(report_id, actor)
+
+
+@router.get("/{report_id}/history", response_model=list[ReportDecisionRead])
+async def history(
+    report_id: int,
+    session: Session,
+    actor: Actor,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+):
+    return await ReportService(session).history(report_id, actor, offset, limit)
 
 
 @router.put("/{report_id}/review/{version}", response_model=ReportRead)
