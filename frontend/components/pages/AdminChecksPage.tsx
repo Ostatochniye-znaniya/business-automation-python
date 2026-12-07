@@ -1,7 +1,8 @@
 "use client";
 
 import { Eye } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Page, { Notice } from "@/components/Page";
 import Modal from "@/components/modal/Modal";
 import Pagination from "@/components/pagination/Pagination";
@@ -48,6 +49,26 @@ const electronicStatuses: Record<string, string> = {
   REJECTED: "Возвращён",
 };
 const periodStatuses = { DRAFT: "Черновик", OPEN: "Открыт", CLOSED: "Закрыт" };
+const filterNames = ["search", "period_id", "status", "agreement_status", "electronic_status"];
+
+function readFilters(params: URLSearchParams) {
+  const filters = new URLSearchParams();
+  const search = params.get("search")?.trim().slice(0, 255);
+  const period = params.get("period_id") || "";
+  if (search) filters.set("search", search);
+  if (/^[1-9]\d*$/.test(period) && Number.isSafeInteger(Number(period))) {
+    filters.set("period_id", period);
+  }
+  for (const [key, values] of [
+    ["status", checkStatuses],
+    ["agreement_status", Object.keys(agreementStatuses)],
+    ["electronic_status", Object.keys(electronicStatuses)],
+  ] as const) {
+    const value = params.get(key);
+    if (value && values.includes(value)) filters.set(key, value);
+  }
+  return filters;
+}
 const dateFormat = new Intl.DateTimeFormat("ru-RU", {
   dateStyle: "short",
   timeStyle: "short",
@@ -127,9 +148,11 @@ function CheckDetails({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
-export default function AdminChecksPage() {
+function ChecksContent() {
   const periods = useList<Period>("/periods");
-  const [filters, setFilters] = useState("");
+  const searchParams = useSearchParams();
+  const filters = readFilters(new URLSearchParams(searchParams.toString())).toString();
+  const formRef = useRef<HTMLFormElement>(null);
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const searchTimer = useRef<number | undefined>(undefined);
@@ -142,19 +165,46 @@ export default function AdminChecksPage() {
 
   useEffect(() => () => window.clearTimeout(searchTimer.current), []);
 
+  useEffect(() => {
+    window.clearTimeout(searchTimer.current);
+    const saved = new URLSearchParams(filters);
+    for (const key of filterNames) {
+      const field = formRef.current?.elements.namedItem(key);
+      if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) {
+        field.value = saved.get(key) || "";
+      }
+    }
+    setPage(1);
+  }, [filters]);
+
+  useEffect(() => {
+    const field = formRef.current?.elements.namedItem("period_id");
+    if (field instanceof HTMLSelectElement) {
+      field.value = new URLSearchParams(filters).get("period_id") || "";
+    }
+  }, [filters, periods.data]);
+
+  function updateAddress(nextFilters: URLSearchParams) {
+    const url = new URL(window.location.href);
+    for (const key of filterNames) url.searchParams.delete(key);
+    for (const [key, value] of nextFilters) url.searchParams.set(key, value);
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    setPage(1);
+  }
+
   function applyFilters(form: HTMLFormElement) {
     const nextFilters = new URLSearchParams();
     for (const [key, value] of new FormData(form)) {
       const filter = String(value).trim();
       if (filter) nextFilters.set(key, filter);
     }
-    setFilters(nextFilters.toString());
-    setPage(1);
+    updateAddress(readFilters(nextFilters));
   }
 
   return (
     <Page title="Проверки">
       <form
+        ref={formRef}
         className="form-grid"
         onChange={(event) => {
           window.clearTimeout(searchTimer.current);
@@ -172,8 +222,7 @@ export default function AdminChecksPage() {
         }}
         onReset={() => {
           window.clearTimeout(searchTimer.current);
-          setFilters("");
-          setPage(1);
+          updateAddress(new URLSearchParams());
         }}
       >
         <label>
@@ -184,6 +233,9 @@ export default function AdminChecksPage() {
           Семестр
           <select name="period_id" disabled={periods.loading || !!periods.error}>
             <option value="">Все семестры</option>
+            {params.get("period_id") && !periods.data.some((period) => String(period.id) === params.get("period_id")) && (
+              <option value={params.get("period_id")!}>Семестр №{params.get("period_id")}</option>
+            )}
             {periods.data.map((period) => (
               <option key={period.id} value={period.id}>{period.name}</option>
             ))}
@@ -266,5 +318,13 @@ export default function AdminChecksPage() {
         <CheckDetails key={selectedId} id={selectedId} onClose={() => setSelectedId(null)} />
       )}
     </Page>
+  );
+}
+
+export default function AdminChecksPage() {
+  return (
+    <Suspense fallback={<Page title="Проверки"><Notice text="Загружаем фильтры…" /></Page>}>
+      <ChecksContent />
+    </Suspense>
   );
 }

@@ -18,6 +18,28 @@ export interface Period {
   status: string;
   paper_reports_required: boolean;
 }
+export const closureReasons = {
+  RESULTS_INCOMPLETE: "Ведомость не завершена",
+  ELECTRONIC_NOT_APPROVED: "Электронный отчёт не принят",
+  PAPER_NOT_APPROVED: "Обязательный бумажный отчёт не принят",
+};
+export interface PeriodClosureSummary {
+  period_id: number;
+  period_name: string;
+  period_status: string;
+  paper_reports_required: boolean;
+  total_checks: number;
+  complete_checks: number;
+  results_pending: number;
+  electronic_pending: number;
+  paper_pending: number;
+  pending_checks: {
+    knowledge_test_id: number;
+    group_name: string;
+    discipline_name: string;
+    reasons: (keyof typeof closureReasons)[];
+  }[];
+}
 export interface Department {
   id: number;
   name: string;
