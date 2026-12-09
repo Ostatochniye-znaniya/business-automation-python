@@ -130,6 +130,7 @@ def pdf_font() -> str:
     for path in [
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"),
         Path("C:/Windows/Fonts/times.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Times New Roman.ttf"),
     ]:
         if path.is_file():
             if "DocumentFont" not in pdfmetrics.getRegisteredFontNames():
@@ -204,6 +205,7 @@ def schedule_pdf(title: str, rows: list[list[str]], signatory: str) -> bytes:
     font_paths = [
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
         Path("C:/Windows/Fonts/arial.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
     ]
     font_path = next((path for path in font_paths if path.is_file()), None)
     if font_path is None:
