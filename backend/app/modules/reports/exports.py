@@ -110,7 +110,9 @@ class ExportService:
             "program_code": program.code or "" if program else "",
             "program_name": program.name if program else "",
             "faculty": faculty.name if faculty else "",
-            "teacher": teacher.full_name if teacher else "",
+            "teacher": ", ".join(item.teacher.full_name for item in test.assignments)
+            if test.assignments
+            else (teacher.full_name if teacher else ""),
             "department": department.name if department else "",
             "previous_teacher": report.previous_teacher_name if report else None,
             "chair_head": chair_head,
@@ -350,22 +352,23 @@ class ExportService:
                     continue
 
             ctx = self._build_context(test, departments, heads)
-            rows.append(
-                [
-                    str(len(rows) + 1),
-                    ctx["group"],
-                    str(ctx["program"] or ""),
-                    ctx["discipline"],
-                    ctx["department"],
-                    ctx["teacher"],
-                    test.scheduled_at.replace(tzinfo=UTC)
-                    .astimezone(MOSCOW)
-                    .strftime("%d.%m.%Y %H:%M")
-                    if test.scheduled_at
-                    else "",
-                    test.room or "",
-                ]
-            )
+            for entry in test.assignments or [test]:
+                rows.append(
+                    [
+                        str(len(rows) + 1),
+                        ctx["group"],
+                        str(ctx["program"] or ""),
+                        ctx["discipline"],
+                        ctx["department"],
+                        entry.teacher.full_name if entry.teacher else "",
+                        entry.scheduled_at.replace(tzinfo=UTC)
+                        .astimezone(MOSCOW)
+                        .strftime("%d.%m.%Y %H:%M")
+                        if entry.scheduled_at
+                        else "",
+                        test.room or "",
+                    ]
+                )
 
         rows.sort(key=lambda row: (row[1], row[6]))
         for index, row in enumerate(rows, 1):
