@@ -1443,6 +1443,67 @@ async def test_second_teacher_collision_is_detected(client, workflow):
     assert response.status_code == 409, response.text
 
 
+async def test_faculty_schedule_submission_rejection_and_resubmission(client, workflow):
+    session = workflow["session"]
+    responsible = User(
+        id=5, full_name="Ответственный", role=UserRole.DEPARTMENT_RESPONSIBLE, department_id=1
+    )
+    dean = User(id=6, full_name="Декан", role=UserRole.DEPARTMENT_HEAD, department_id=1)
+    foreign_dean = User(
+        id=7, full_name="Чужой декан", role=UserRole.DEPARTMENT_HEAD, department_id=2
+    )
+    session.add_all([responsible, dean, foreign_dean])
+    await session.commit()
+    base = "/api/report-workflow/schedules/1/1"
+    original = b"%PDF-1.4\nfirst schedule"
+    corrected = b"%PDF-1.4\ncorrected schedule"
+    workflow["actor"] = UserRead.model_validate(responsible)
+    assert (await client.get(base)).status_code == 404
+    assert (
+        await client.post(base + "/file", files={"file": ("bad.docx", original)})
+    ).status_code == 422
+    assert (
+        await client.post(base + "/file", files={"file": ("bad.pdf", b"not PDF")})
+    ).status_code == 422
+    uploaded = await client.post(base + "/file", files={"file": ("schedule.pdf", original)})
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["status"] == "SUBMITTED"
+    assert (await client.put(base + "/review", json={"approved": True})).status_code == 403
+    assert (
+        await client.post(base + "/file", files={"file": ("schedule.pdf", corrected)})
+    ).status_code == 409
+    workflow["actor"] = UserRead.model_validate(foreign_dean)
+    assert (await client.get(base)).status_code == 403
+    assert (await client.get(base + "/file")).status_code == 403
+    assert (await client.put(base + "/review", json={"approved": True})).status_code == 403
+    workflow["actor"] = UserRead.model_validate(dean)
+    assert (await client.get(base + "/file")).content == original
+    assert (
+        await client.put(base + "/review", json={"approved": False, "comment": "  "})
+    ).status_code == 422
+    rejected = await client.put(
+        base + "/review", json={"approved": False, "comment": " Исправьте даты "}
+    )
+    assert rejected.json()["status"] == "REJECTED"
+    assert rejected.json()["comment"] == "Исправьте даты"
+    assert (await client.put(base + "/review", json={"approved": True})).status_code == 409
+    workflow["actor"] = UserRead.model_validate(responsible)
+    replaced = await client.post(base + "/file", files={"file": ("schedule.pdf", corrected)})
+    assert replaced.json()["id"] == uploaded.json()["id"]
+    assert replaced.json()["status"] == "SUBMITTED" and replaced.json()["comment"] is None
+    workflow["actor"] = UserRead.model_validate(dean)
+    assert (await client.get(base + "/file")).content == corrected
+    approved = await client.put(base + "/review", json={"approved": True})
+    assert approved.json()["status"] == "APPROVED"
+    workflow["actor"] = UserRead.model_validate(responsible)
+    assert (
+        await client.post(base + "/file", files={"file": ("schedule.pdf", original)})
+    ).status_code == 409
+    workflow["actor"] = UserRead.model_validate(workflow["users"][2])
+    assert (await client.get(base)).status_code == 403
+    assert (await client.get(base + "/file")).status_code == 403
+
+
 async def test_assignment_migration_preserves_old_reports_and_results(client, workflow):
     import importlib.util
     from pathlib import Path
