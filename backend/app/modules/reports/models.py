@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -29,4 +29,15 @@ class ReportDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime)
     version: Mapped[str] = mapped_column(String(16))
     approved: Mapped[bool] = mapped_column(Boolean)
+    comment: Mapped[str | None] = mapped_column(Text)
+
+
+class FacultySchedule(Base):
+    __tablename__ = "faculty_schedules"
+    __table_args__ = (UniqueConstraint("faculty_id", "period_id", name="uq_faculty_schedule"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    faculty_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
+    period_id: Mapped[int] = mapped_column(ForeignKey("testing_periods.id"))
+    file_key: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(16), default="SUBMITTED")
     comment: Mapped[str | None] = mapped_column(Text)

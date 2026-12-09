@@ -4,6 +4,7 @@ import Page, { Notice } from "@/components/Page";
 import Button from "@/components/button/Button";
 import Dropdown from "@/components/dropdown/Dropdown";
 import Table from "@/components/table/Table";
+import ScheduleSubmission from "./ScheduleSubmission";
 import { useList, usePeriod, useAction } from "@/lib/hooks";
 import { Department, Discipline, Group, KnowledgeTest, statuses, User } from "@/lib/types";
 import { request, download } from "@/lib/api";
@@ -369,6 +370,7 @@ export default function PlanningPage({
           }
         />
       </div>
+      {mode === "schedule" && <ScheduleSubmission key={periods.id} periodId={periods.id} />}
     </Page>
   );
 }

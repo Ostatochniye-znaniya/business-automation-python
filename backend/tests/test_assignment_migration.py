@@ -25,7 +25,7 @@ from app.modules.users.models import User
 def test_assignment_backfill_and_downgrade():
     register_models()
     configure_mappers()
-    assert len(Base.metadata.tables) == 21
+    assert len(Base.metadata.tables) == 22
     for table in Base.metadata.sorted_tables:
         assert str(CreateTable(table).compile(dialect=mysql.dialect()))
         for fk in table.foreign_keys:
@@ -34,7 +34,7 @@ def test_assignment_backfill_and_downgrade():
     old_tables = [
         t
         for t in Base.metadata.sorted_tables
-        if t.name != "test_assignments"
+        if t.name not in {"test_assignments", "faculty_schedules"}
     ]
     Base.metadata.create_all(engine, tables=old_tables)
     with Session(engine) as session:
