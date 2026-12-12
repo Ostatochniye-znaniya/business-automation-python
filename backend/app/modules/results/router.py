@@ -39,7 +39,9 @@ async def save_statement(
     actor: Annotated[UserRead, Depends(get_current_user)],
 ):
     try:
-        return await ResultService(session).save_statement(test_id, data.rows, actor)
+        return await ResultService(session).save_statement(
+            test_id, data.rows, actor, complete=data.complete
+        )
     except InvalidStatementError as exc:
         raise HTTPException(
             status_code=422,

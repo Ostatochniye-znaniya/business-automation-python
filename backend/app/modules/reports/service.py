@@ -1,15 +1,17 @@
+from datetime import UTC, datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import KnowledgeTestStatus, UserRole
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.paginated import PaginatedResponse
-from app.core.permissions import MANAGERS, audit, require_role
+from app.core.permissions import MANAGERS, PLANNERS, audit, require_role
 from app.modules.reports.files import MAX_REPORT_UPLOADS
-from app.modules.reports.models import Report
-from app.modules.reports.schemas import ReportMetadata, ReportStatistics
+from app.modules.reports.models import Report, ReportDecision
+from app.modules.reports.schemas import ReportDecisionRead, ReportMetadata, ReportStatistics
 from app.modules.testing.workflow import TestingWorkflow
-from app.modules.users.models import AuditEvent
+from app.modules.users.models import AuditEvent, User
 from app.modules.users.schemas import UserRead
 
 
@@ -184,7 +186,9 @@ class ReportService:
     ) -> Report:
         require_role(actor, MANAGERS | {UserRole.DEPARTMENT_HEAD})
         report = await self.get_by_id(report_id)
-        test = await TestingWorkflow(self.session).get_test(report.knowledge_test_id, actor, write=True)
+        test = await TestingWorkflow(self.session).get_test(
+            report.knowledge_test_id, actor, write=True
+        )
         from app.modules.periods.service import PeriodService
 
         period = await PeriodService(self.session).get_by_id(test.period_id)
@@ -210,9 +214,49 @@ class ReportService:
             )
             else "PENDING"
         )
+        self.session.add(
+            ReportDecision(
+                report_id=report.id,
+                author_id=actor.id,
+                created_at=datetime.now(UTC).replace(tzinfo=None),
+                version=version,
+                approved=approved,
+                comment=(comment or "").strip() or None,
+            )
+        )
         audit(self.session, actor, f"report.review.{version}", report.id)
         await self.session.commit()
         return report
+
+    async def history(
+        self, report_id: int, actor: UserRead, offset: int = 0, limit: int = 100
+    ) -> list[ReportDecisionRead]:
+        """Return review decisions only to users with access to the report."""
+        require_role(actor, PLANNERS | {UserRole.DEPARTMENT_HEAD, UserRole.TEACHER})
+        report = await self.get_by_id(report_id)
+        await TestingWorkflow(self.session).get_test(report.knowledge_test_id, actor)
+        rows = (
+            await self.session.execute(
+                select(ReportDecision, User.full_name)
+                .join(User, User.id == ReportDecision.author_id)
+                .where(ReportDecision.report_id == report_id)
+                .order_by(ReportDecision.created_at, ReportDecision.id)
+                .offset(offset)
+                .limit(limit)
+            )
+        ).all()
+        return [
+            ReportDecisionRead(
+                id=decision.id,
+                author_id=decision.author_id,
+                author_name=name,
+                created_at=decision.created_at.replace(tzinfo=UTC),
+                version=decision.version,
+                approved=decision.approved,
+                comment=decision.comment,
+            )
+            for decision, name in rows
+        ]
 
     async def refresh_period_completion(self, period) -> None:
         """Recalculate completion without discarding earlier paper review decisions."""

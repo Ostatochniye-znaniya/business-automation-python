@@ -30,11 +30,13 @@ async def test_demo_seed_is_idempotent_and_preserves_existing_data(db_session):
     first = await counts(db_session)
     workflow_tables = {
         "orders",
+        "faculty_schedules",
         "access_requests",
         "audit_events",
         "import_logs",
         "dev_sessions",
         "group_participation",
+        "report_decisions",
     }
     assert all(value for name, value in first.items() if name not in workflow_tables)
     assert all(first[name] == 0 for name in workflow_tables)

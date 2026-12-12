@@ -19,6 +19,52 @@ import {
 } from "@/lib/types";
 import { download, request } from "@/lib/api";
 import ResultsEditor from "./ResultsEditor";
+import styles from "./ReportsPage.module.css";
+
+type ReportDecision = {
+  id: number;
+  author_name: string;
+  created_at: string;
+  version: "electronic" | "paper";
+  approved: boolean;
+  comment: string | null;
+};
+
+function ReviewHistory({ reportId }: { reportId: number | null }) {
+  const history = useList<ReportDecision>(
+    reportId ? `/report-workflow/${reportId}/history` : null,
+  );
+  return (
+    <section className={styles.section} aria-label="История рассмотрения">
+      <h3>История рассмотрения</h3>
+      {reportId && history.loading ? (
+        <p role="status">Загрузка истории…</p>
+      ) : reportId && history.error ? (
+        <Notice text={history.error} error />
+      ) : !reportId || !history.data.length ? (
+        <p>История пока пуста</p>
+      ) : (
+        <ol className={styles.history}>
+          {history.data.map((decision) => (
+            <li key={decision.id}>
+              <div className={styles.historyHeading}>
+                <strong className={decision.approved ? styles.approved : styles.returned}>
+                  {decision.approved ? "Принят" : "Возвращён"}
+                </strong>
+                <span>{decision.version === "electronic" ? "Электронный" : "Бумажный"}</span>
+                <time dateTime={decision.created_at}>
+                  {new Date(decision.created_at).toLocaleString("ru-RU")}
+                </time>
+              </div>
+              <p className={styles.historyAuthor}>{decision.author_name}</p>
+              {decision.comment && <p className={styles.historyComment}>{decision.comment}</p>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
 
 export default function ReportsPage() {
   const { userData } = useUser(),
@@ -356,22 +402,25 @@ export default function ReportsPage() {
         title="Отчёт проверки"
       >
         {selected && (
-          <>
-            <p>
+          <div className={styles.card}>
+            <div className={styles.summary}>
+              <h3>
               {selected.group_name} — {selected.discipline_name}
-            </p>
-            <p>
+              </h3>
+              <p>
               {selected.faculty_name} · {selected.department_name} ·{" "}
               {selected.teacher_name || "Преподаватель не назначен"}
-            </p>
-            <p>
+              </p>
+              <p>
               Участвовали {selected.participated_students} из{" "}
               {selected.total_students}; ≥ 50%:{" "}
               <strong>{selected.at_least_half_participated ? "Да" : "Нет"}</strong>
-            </p>
-            <p>{selected.electronic_comment || selected.paper_comment}</p>
+              </p>
+            </div>
+            <ReviewHistory key={selected.report_id} reportId={selected.report_id} />
             <Notice text={action.notice} error={action.failed} />
-            <div className="row-actions">
+            <section className={styles.section} aria-label="Документы">
+              <h3>Документы</h3>
               {selected.has_file && (
                 <Button
                   title="Скачать файл"
@@ -386,7 +435,9 @@ export default function ReportsPage() {
                   }
                 />
               )}
-              <>
+              <details className={styles.downloads}>
+                <summary>Бланки и сформированные отчёты</summary>
+                <div className={styles.actions}>
                 <Button
                   title="Скачать бланк DOCX"
                   color="btn-blue"
@@ -435,9 +486,13 @@ export default function ReportsPage() {
                     )
                   }
                 />
-              </>
+                </div>
+              </details>
+            </section>
               {teacher && (
-                <>
+                <section className={styles.section} aria-label="Управление отчётом">
+                  <h3>Управление отчётом</h3>
+                  <div className={styles.teacherActions}>
                   <Button
                     title="Создать карточку"
                     color="btn-blue"
@@ -542,11 +597,13 @@ export default function ReportsPage() {
                       )}
                     </>
                   )}
-                </>
+                  </div>
+                </section>
               )}
-            </div>
             {reviewer && selected.report_id && (
-              <div className="form-grid">
+              <section className={styles.section} aria-label="Решение по отчёту">
+                <h3>Решение по отчёту</h3>
+                <div className={styles.reviewForm}>
                 <label>
                   Версия
                   <select
@@ -567,6 +624,7 @@ export default function ReportsPage() {
                     onChange={(event) => setComment(event.target.value)}
                   />
                 </label>
+                <div className={styles.actions}>
                 <Button
                   title="Одобрить"
                   color="btn-green"
@@ -579,9 +637,11 @@ export default function ReportsPage() {
                   disabled={action.busy}
                   onClick={() => action.run(() => review(false))}
                 />
+                </div>
               </div>
+              </section>
             )}
-          </>
+          </div>
         )}
       </Modal>
       <Modal
@@ -594,6 +654,10 @@ export default function ReportsPage() {
             key={editing.knowledge_test_id}
             testId={editing.knowledge_test_id}
             onSaved={rows.reload}
+            onCompleted={() => {
+              setEditing(null);
+              setSelected(editing);
+            }}
           />
         )}
       </Modal>

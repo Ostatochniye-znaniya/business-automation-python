@@ -2,7 +2,7 @@ from datetime import UTC
 
 from sqlalchemy import select
 
-from app.core.enums import KnowledgeTestStatus, UserRole
+from app.core.enums import DepartmentType, KnowledgeTestStatus, UserRole
 from app.core.exceptions import ForbiddenError, ValidationError
 from app.core.time import MOSCOW
 from app.modules.departments.models import Department
@@ -12,6 +12,7 @@ from app.modules.students.service import StudentService
 from app.modules.testing.service import TestingService
 from app.modules.testing.workflow import TestingWorkflow
 from app.modules.users.models import User
+from app.modules.users.service import UserService
 
 
 class ExportService:
@@ -109,7 +110,9 @@ class ExportService:
             "program_code": program.code or "" if program else "",
             "program_name": program.name if program else "",
             "faculty": faculty.name if faculty else "",
-            "teacher": teacher.full_name if teacher else "",
+            "teacher": ", ".join(item.teacher.full_name for item in test.assignments)
+            if test.assignments
+            else (teacher.full_name if teacher else ""),
             "department": department.name if department else "",
             "previous_teacher": report.previous_teacher_name if report else None,
             "chair_head": chair_head,
@@ -319,7 +322,16 @@ class ExportService:
         if department_id:
             from app.modules.departments.service import DepartmentService
 
-            subtree = await DepartmentService(self.session).subtree_ids(department_id)
+            faculty = await DepartmentService(self.session).get_by_id(department_id)
+            if faculty.type not in {DepartmentType.FACULTY, DepartmentType.INSTITUTE}:
+                raise ValidationError("Для формирования графика выберите факультет или институт")
+            head = await UserService(self.session).get_head(faculty.id, UserRole.DEPARTMENT_HEAD)
+            if head is None or not head.full_name.strip():
+                raise ValidationError(f"Для подразделения «{faculty.name}» не задан подписант графика")
+            default_position = "Декан" if faculty.type == DepartmentType.FACULTY else "Директор института"
+            position = (head.position or "").strip() or default_position
+            signatory = f"{position} __________________ / {head.full_name.strip()}"
+            subtree = await DepartmentService(self.session).subtree_ids(faculty.id)
 
         rows = []
         for test in tests:
@@ -331,26 +343,32 @@ class ExportService:
                 continue
             # Department filter (pure in-memory thanks to eager loading)
             if subtree is not None:
-                if not test.group or test.group.department_id not in subtree:
+                if not test.group:
+                    continue
+                group_department_id = test.group.department_id
+                if group_department_id is None and test.group.program:
+                    group_department_id = test.group.program.faculty_id
+                if group_department_id not in subtree:
                     continue
 
             ctx = self._build_context(test, departments, heads)
-            rows.append(
-                [
-                    str(len(rows) + 1),
-                    ctx["group"],
-                    str(ctx["program"] or ""),
-                    ctx["discipline"],
-                    ctx["department"],
-                    ctx["teacher"],
-                    test.scheduled_at.replace(tzinfo=UTC)
-                    .astimezone(MOSCOW)
-                    .strftime("%d.%m.%Y %H:%M")
-                    if test.scheduled_at
-                    else "",
-                    test.room or "",
-                ]
-            )
+            for entry in test.assignments or [test]:
+                rows.append(
+                    [
+                        str(len(rows) + 1),
+                        ctx["group"],
+                        str(ctx["program"] or ""),
+                        ctx["discipline"],
+                        ctx["department"],
+                        entry.teacher.full_name if entry.teacher else "",
+                        entry.scheduled_at.replace(tzinfo=UTC)
+                        .astimezone(MOSCOW)
+                        .strftime("%d.%m.%Y %H:%M")
+                        if entry.scheduled_at
+                        else "",
+                        test.room or "",
+                    ]
+                )
 
         rows.sort(key=lambda row: (row[1], row[6]))
         for index, row in enumerate(rows, 1):

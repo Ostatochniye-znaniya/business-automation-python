@@ -1,9 +1,22 @@
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class ReviewSave(BaseModel):
     approved: bool
     comment: str | None = Field(default=None, max_length=10000)
+
+
+class ReportDecisionRead(BaseModel):
+    id: int
+    author_id: int
+    author_name: str
+    created_at: datetime
+    version: Literal["electronic", "paper"]
+    approved: bool
+    comment: str | None
 
 
 class ReportCreate(BaseModel):
@@ -61,3 +74,17 @@ class ReportOverview(BaseModel):
     participated_students: int
     participation_percentage: float
     at_least_half_participated: bool
+
+
+class FacultyScheduleRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    faculty_id: int
+    period_id: int
+    version: str
+    status: str
+    comment: str | None
+
+
+class FacultyScheduleReview(ReviewSave):
+    version: str = Field(pattern=r"^[a-f0-9]{64}$")

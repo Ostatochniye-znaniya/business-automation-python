@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Button from "@/components/button/Button";
 import { Notice } from "@/components/Page";
-import { getAll, request } from "@/lib/api";
+import { ApiError, getAll, request } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
 type Row = {
   student_id: number;
@@ -14,13 +14,16 @@ type Row = {
 export default function ResultsEditor({
   testId,
   onSaved,
+  onCompleted,
 }: {
   testId: number;
   onSaved: () => void;
+  onCompleted: () => void;
 }) {
   const [rows, setRows] = useState<Row[]>([]),
     [loading, setLoading] = useState(true),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [rowErrors, setRowErrors] = useState<Record<number, string[]>>({});
   const action = useAction();
   useEffect(() => {
     const controller = new AbortController();
@@ -62,6 +65,11 @@ export default function ResultsEditor({
     return () => controller.abort();
   }, [testId]);
   function change(index: number, key: keyof Row, value: string) {
+    setRowErrors((current) => {
+      const updated = { ...current };
+      delete updated[rows[index].student_id];
+      return updated;
+    });
     setRows((current) =>
       current.map((row, i) =>
         i === index
@@ -77,20 +85,32 @@ export default function ResultsEditor({
     );
   }
   async function save(complete = false) {
-    for (const row of rows)
-      await request("/results", "PUT", {
-        knowledge_test_id: testId,
-        student_id: row.student_id,
-        participation_status: row.participation_status,
-        intermediate_result:
-          row.intermediate_result === ""
-            ? null
-            : Number(row.intermediate_result),
-        testing_result:
-          row.testing_result === "" ? null : Number(row.testing_result),
+    setRowErrors({});
+    try {
+      await request(`/results/statement/${testId}`, "PUT", {
+        complete,
+        rows: rows.map((row) => ({
+          student_id: row.student_id,
+          participation_status: row.participation_status,
+          intermediate_result: row.intermediate_result === "" ? null : Number(row.intermediate_result),
+          testing_result: row.testing_result === "" ? null : Number(row.testing_result),
+        })),
       });
-    if (complete) await request(`/results/complete/${testId}`, "POST");
+    } catch (reason) {
+      if (reason instanceof ApiError && Array.isArray(reason.detail)) {
+        const errors: Record<number, string[]> = {};
+        for (const { student_id, row_index, message } of reason.detail) {
+          const id = student_id ?? rows[row_index]?.student_id;
+          if (typeof id === "number" && typeof message === "string") {
+            (errors[id] ??= []).push(message);
+          }
+        }
+        setRowErrors(errors);
+      }
+      throw reason;
+    }
     onSaved();
+    if (complete) onCompleted();
   }
   return (
     <>
@@ -111,8 +131,15 @@ export default function ResultsEditor({
               </thead>
               <tbody>
                 {rows.map((row, index) => (
-                  <tr key={row.student_id}>
-                    <td>{row.full_name}</td>
+                  <tr key={row.student_id} style={rowErrors[row.student_id] ? { backgroundColor: "#fff0f0" } : undefined}>
+                    <td>
+                      {row.full_name}
+                      {rowErrors[row.student_id] && (
+                        <p role="alert" style={{ color: "#b42318" }}>
+                          {rowErrors[row.student_id].join("; ")}
+                        </p>
+                      )}
+                    </td>
                     <td>
                       <input
                         aria-label={`Промежуточная аттестация ${row.full_name}`}

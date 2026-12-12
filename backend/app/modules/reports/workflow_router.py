@@ -13,7 +13,15 @@ from app.modules.reports.files import (
     existing_file,
     sanitize_filename,
 )
-from app.modules.reports.schemas import ReportMetadata, ReportRead, ReviewSave
+from app.modules.reports.schedules import FacultyScheduleService
+from app.modules.reports.schemas import (
+    FacultyScheduleRead,
+    FacultyScheduleReview,
+    ReportDecisionRead,
+    ReportMetadata,
+    ReportRead,
+    ReviewSave,
+)
 from app.modules.reports.service import ReportService
 from app.modules.testing.workflow import TestingWorkflow
 from app.modules.users.dependencies import get_current_user
@@ -123,6 +131,17 @@ async def withdraw(report_id: int, session: Session, actor: Actor):
     return await ReportService(session).withdraw(report_id, actor)
 
 
+@router.get("/{report_id}/history", response_model=list[ReportDecisionRead])
+async def history(
+    report_id: int,
+    session: Session,
+    actor: Actor,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+):
+    return await ReportService(session).history(report_id, actor, offset, limit)
+
+
 @router.put("/{report_id}/review/{version}", response_model=ReportRead)
 async def review(
     report_id: int,
@@ -134,6 +153,50 @@ async def review(
     return await ReportService(session).review(
         report_id, version, data.approved, data.comment, actor
     )
+
+
+@upload_router.post("/schedules/{faculty_id}/{period_id}/file", response_model=FacultyScheduleRead)
+async def upload_schedule(
+    faculty_id: int, period_id: int, file: UploadFile, session: Session, actor: Actor
+):
+    if file.content_type != "application/pdf":
+        raise HTTPException(status_code=422, detail="График необходимо загрузить в формате PDF")
+    content = await file.read(get_settings().MAX_REPORT_BYTES + 1)
+    return await FacultyScheduleService(session).upload(
+        faculty_id, period_id, file.filename or "", content, actor
+    )
+
+
+@router.get("/schedules/{faculty_id}/{period_id}", response_model=FacultyScheduleRead)
+async def current_schedule(faculty_id: int, period_id: int, session: Session, actor: Actor):
+    return await FacultyScheduleService(session).get(faculty_id, period_id, actor)
+
+
+@router.get("/schedules/{faculty_id}/{period_id}/file")
+async def download_schedule(
+    faculty_id: int,
+    period_id: int,
+    session: Session,
+    actor: Actor,
+    version: Annotated[str | None, Query(pattern=r"^[a-f0-9]{64}$")] = None,
+):
+    schedule = await FacultyScheduleService(session).get(
+        faculty_id, period_id, actor, version=version
+    )
+    return FileResponse(
+        existing_file(schedule.file_key),
+        filename=f"schedule-{faculty_id}-{period_id}.pdf",
+        media_type="application/pdf",
+        content_disposition_type="inline",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.put("/schedules/{faculty_id}/{period_id}/review", response_model=FacultyScheduleRead)
+async def review_schedule(
+    faculty_id: int, period_id: int, data: FacultyScheduleReview, session: Session, actor: Actor
+):
+    return await FacultyScheduleService(session).review(faculty_id, period_id, data, actor)
 
 
 router.include_router(upload_router)

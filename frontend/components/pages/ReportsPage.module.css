@@ -1,0 +1,120 @@
+.card {
+  display: grid;
+  gap: 20px;
+}
+
+.summary {
+  background: #f5f6fa;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.summary h3,
+.section h3 {
+  font-size: 16px;
+  margin: 0 0 10px;
+}
+
+.summary p {
+  color: #5c6170;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 4px 0 0;
+}
+
+.section {
+  border-top: 1px solid #e8e9ee;
+  padding-top: 16px;
+}
+
+.section > p {
+  color: #717684;
+  font-size: 14px;
+  margin: 0;
+}
+
+.history {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.history li {
+  background: #f8f9fb;
+  border-radius: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  padding: 12px;
+}
+
+.historyHeading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.historyHeading time,
+.historyAuthor {
+  color: #717684;
+}
+
+.approved {
+  color: #16834b;
+}
+
+.returned {
+  color: #ba3f4d;
+}
+
+.historyAuthor,
+.historyComment {
+  margin: 5px 0 0;
+}
+
+.historyComment {
+  white-space: pre-wrap;
+}
+
+.downloads {
+  margin-top: 12px;
+}
+
+.downloads summary {
+  color: #4e5ac7;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.downloads .actions {
+  margin-top: 12px;
+}
+
+.teacherActions,
+.reviewForm {
+  display: grid;
+  gap: 12px;
+}
+
+.teacherActions > button {
+  justify-self: start;
+}
+
+.reviewForm label {
+  display: grid;
+  font-size: 14px;
+  gap: 6px;
+}
+
+.reviewForm textarea {
+  min-height: 80px;
+}
