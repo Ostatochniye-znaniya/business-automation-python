@@ -24,4 +24,4 @@ docker --config "$docker_config" pull "$FRONTEND_IMAGE"
 
 export COMPOSE_PROJECT_NAME=knowledge-production
 export COMPOSE_FILE=docker-compose.yml:docker-compose.production.yml
-docker compose up --no-build --wait --wait-timeout 180
+docker compose up --no-build --no-deps --wait --wait-timeout 180 backend frontend

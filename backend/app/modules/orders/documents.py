@@ -36,6 +36,18 @@ def order_pdf(order) -> bytes:
         """Format a persisted ISO date independently of the host locale."""
         return date.fromisoformat(fields[key]).strftime("%d.%m.%Y")
 
+    stage_start = day(
+        "testingStageStartDate" if fields.get("testingStageStartDate") else "testingStartDate"
+    )
+    stage_end = day(
+        "testingStageEndDate" if fields.get("testingStageEndDate") else "testingEndDate"
+    )
+    seminar = (
+        [f"Обучающий онлайн-семинар состоится {day('onlineSeminarDate')}."]
+        if fields.get("onlineSeminarDate")
+        else []
+    )
+
     def page_decoration(canvas, document):
         """Repeat the subject and executor in the footer; omit the first page number."""
         canvas.saveState()
@@ -112,7 +124,8 @@ def order_pdf(order) -> bytes:
     recommendations = [
         "1. Проверка остаточных знаний проводится в три этапа:",
         f"– 1 этап – подготовительный (подготовка тестовых материалов; формирование списков студентов и графика тестирования) с {day('preparationStartDate')} по {day('preparationEndDate')};",
-        f"– 2 этап – этап проведения тестирования с {day('testingStartDate')} по {day('testingEndDate')};",
+        f"– 2 этап – этап проведения тестирования с {stage_start} по {stage_end};",
+        *seminar,
         f"– 3 этап – этап обработки и анализа результатов, формирования отчета с {day('resultsProcessingStartDate')} по {day('checkSummaryDate')}.",
         f"2. Проверка проводится в отношении учебных групп {first_course}-3 курсов очной формы обучения бакалавриата, {first_course}-4 курсов специалитета и 1 курса магистратуры.",
         "3. Учебные группы отбираются по принципу представительства одной группы от одного профиля/специализации.",

@@ -1,10 +1,12 @@
 services:
   frontend:
-    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE}"
+    image: "${FRONTEND_IMAGE:-knowledge-frontend:local}"
     pull_policy: never
   backend:
-    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE}"
-    pull_policy: never
-  migrate:
-    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE}"
-    pull_policy: never
+    image: "${BACKEND_IMAGE:-knowledge-backend:local}"
+    environment:
+      DEMO_DATA: ${DEMO_DATA:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+  init-db:
+    image: "${BACKEND_IMAGE:-knowledge-backend:local}"

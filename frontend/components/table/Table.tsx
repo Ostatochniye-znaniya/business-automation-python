@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState } from 'react';
 
 interface Column<T> {
   header: React.ReactNode;
@@ -15,11 +15,12 @@ interface TableProps<T> {
   columns: Column<T>[];
   data: T[];
   style?: React.CSSProperties;
+  onRowClick?: (row: T) => void;
 }
 
-const Table = <T,>({ columns, data, style }: TableProps<T>) => {
+const Table = <T,>({ columns, data, style, onRowClick }: TableProps<T>) => {
   const [sortColumn, setSortColumn] = useState<number | null>(null);
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
 
   const handleSort = (colIndex: number) => {
     const column = columns[colIndex];
@@ -27,10 +28,10 @@ const Table = <T,>({ columns, data, style }: TableProps<T>) => {
     if (!column.sortFn) return;
 
     if (sortColumn === colIndex) {
-      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+      setSortDirection(prev => prev === 'asc' ? 'desc' : 'asc');
     } else {
       setSortColumn(colIndex);
-      setSortDirection("asc");
+      setSortDirection('asc');
     }
   };
 
@@ -41,7 +42,7 @@ const Table = <T,>({ columns, data, style }: TableProps<T>) => {
     if (!column.sortFn) return data;
 
     return [...data].sort((a, b) => {
-      return sortDirection === "asc"
+      return sortDirection === 'asc'
         ? column.sortFn!(a, b)
         : column.sortFn!(b, a);
     });
@@ -51,53 +52,55 @@ const Table = <T,>({ columns, data, style }: TableProps<T>) => {
 
   return (
     <div className="table-wrapper" style={style}>
-      <table className="table-container" style={style}>
-        <thead>
-          <tr>
-            {columns.map((col, i) => (
-              <th
-                key={i}
-                onClick={() => handleSort(i)}
-                className={col.className}
-                style={{
-                  cursor: col.sortFn ? "pointer" : "default",
-                  ...col.style,
-                }}
-              >
-                {col.header}
-                {col.sortFn && sortColumn === i && (
-                  <span>{sortDirection === "asc" ? " ↑" : " ↓"}</span>
-                )}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sortedData.map((row, rowIndex) => (
-            <tr key={rowIndex}>
-              {columns.map((col, colIndex) => {
-                const rowSpan = col.rowSpan?.(row, rowIndex, sortedData) ?? 1;
-                if (rowSpan === 0) return null;
-
-                const value =
-                  typeof col.accessor === "function"
-                    ? col.accessor(row)
-                    : (row[col.accessor] as React.ReactNode);
-                return (
-                  <td
-                    key={colIndex}
-                    rowSpan={rowSpan}
-                    className={col.className}
-                    style={col.style}
-                  >
-                    {value}
-                  </td>
-                );
-              })}
-            </tr>
+    <table className="table-container" style={style}>
+      <thead>
+        <tr>
+          {columns.map((col, i) => (
+            <th
+              key={i}
+              onClick={() => handleSort(i)}
+              className={col.className}
+              style={{ cursor: col.sortFn ? 'pointer' : 'default', ...col.style }}
+            >
+              {col.header}
+              {col.sortFn && sortColumn === i && (
+                <span>{sortDirection === 'asc' ? ' ↑' : ' ↓'}</span>
+              )}
+            </th>
           ))}
-        </tbody>
-      </table>
+        </tr>
+      </thead>
+      <tbody>
+        {sortedData.map((row, rowIndex) => (
+          <tr
+            key={rowIndex}
+            onClick={() => onRowClick?.(row)}
+            onKeyDown={(event) => {
+              if (onRowClick && (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault();
+                onRowClick(row);
+              }
+            }}
+            tabIndex={onRowClick ? 0 : undefined}
+            style={{ cursor: onRowClick ? 'pointer' : 'default' }}
+          >
+            {columns.map((col, colIndex) => {
+              const rowSpan = col.rowSpan?.(row, rowIndex, sortedData) ?? 1;
+              if (rowSpan === 0) return null;
+
+              const value = typeof col.accessor === 'function'
+                ? col.accessor(row)
+                : row[col.accessor] as React.ReactNode;
+              return (
+                <td key={colIndex} rowSpan={rowSpan} className={col.className} style={col.style}>
+                  {value}
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
     </div>
   );
 };

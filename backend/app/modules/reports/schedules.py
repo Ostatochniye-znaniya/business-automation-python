@@ -1,100 +1,108 @@
-"""Submission and faculty-scoped review of semester schedules."""
+from datetime import UTC, datetime
+from hashlib import sha256
+from secrets import compare_digest
+from typing import Annotated
 
-from pathlib import Path
-
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.core.enums import DepartmentType, UserRole
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from app.core.permissions import MANAGERS, audit, require_role
-from app.modules.departments.models import Department
-from app.modules.periods.service import PeriodService
-from app.modules.reports.files import save_file, storage_path
-from app.modules.reports.models import FacultySchedule
+from app.db.queries import ensure_open, lock_plan, one
+from app.modules.reports.storage import read_document
+from app.modules.users.dependencies import DEAN_ROLES, Actor, CurrentUser, Session
+
+router = APIRouter(prefix="/schedules", tags=["schedules"])
+DocumentId = Annotated[int, Path(gt=0)]
 
 
-class FacultyScheduleService:
-    def __init__(self, session):
-        self.session = session
+class ReviewSchedule(BaseModel):
+    version: str = Field(pattern=r"^[a-f0-9]{64}$")
+    approved: bool
+    comment: str | None = Field(default=None, max_length=1000)
 
-    async def authorize(self, faculty_id, actor, *, write=False, review=False):
-        roles = (
-            {UserRole.DEPARTMENT_HEAD}
-            if review
-            else (
-                {UserRole.DEPARTMENT_RESPONSIBLE}
-                if write
-                else {UserRole.DEPARTMENT_RESPONSIBLE, UserRole.DEPARTMENT_HEAD}
+
+async def require_dean(actor: Actor) -> CurrentUser:
+    if actor.faculty_id is None or not actor.has_role(DEAN_ROLES):
+        raise HTTPException(status_code=403, detail="Рассмотрение доступно декану")
+    return actor
+
+
+Dean = Annotated[CurrentUser, Depends(require_dean)]
+
+
+async def schedule_row(
+    session: AsyncSession, document_id: int, faculty_id: int | None, *, lock=False
+):
+    query = """
+        SELECT file_key, status FROM schedule_documents
+        WHERE id = :id AND faculty_id = :faculty
+    """
+    result = await session.execute(
+        text(query + (" FOR UPDATE" if lock else "")), {"id": document_id, "faculty": faculty_id}
+    )
+    row = result.mappings().one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="График не найден")
+    return row
+
+
+def file_version(key: str) -> str:
+    return sha256(key.encode()).hexdigest()
+
+
+@router.get("/{document_id}/preview")
+async def preview_schedule(document_id: DocumentId, session: Session, actor: Dean):
+    current = await schedule_row(session, document_id, actor.faculty_id)
+    content = await run_in_threadpool(read_document, current["file_key"])
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Document-Version": file_version(current["file_key"]),
+        },
+    )
+
+
+@router.put("/{document_id}/review")
+async def review_schedule(
+    document_id: DocumentId, data: ReviewSchedule, session: Session, actor: Dean
+) -> Response:
+    comment = None if data.approved else (data.comment or "").strip()
+    if not data.approved and not comment:
+        raise HTTPException(status_code=422, detail="Укажите замечание при отклонении графика")
+    async with session.begin():
+        await lock_plan(session)
+        semester = await one(
+            session,
+            "SELECT semester_id FROM schedule_documents WHERE id=:id AND faculty_id=:f",
+            id=document_id,
+            f=actor.faculty_id,
+        )
+        await ensure_open(session, semester["semester_id"])
+        row = await schedule_row(session, document_id, actor.faculty_id, lock=True)
+        if not compare_digest(data.version, file_version(row["file_key"])):
+            raise HTTPException(
+                status_code=409, detail="График обновился. Откройте актуальную версию"
             )
+        if row["status"] != "Pending":
+            raise HTTPException(status_code=409, detail="График уже рассмотрен")
+        await session.execute(
+            text("""
+                UPDATE schedule_documents
+                SET status = :status, review_comment = :comment, reviewed_at = :now,
+                    reviewed_by_user_id = :actor
+                WHERE id = :id
+            """),
+            {
+                "status": "Signed" if data.approved else "Rejected",
+                "comment": comment,
+                "now": datetime.now(UTC).replace(tzinfo=None),
+                "actor": actor.id,
+                "id": document_id,
+            },
         )
-        require_role(actor, roles | MANAGERS)
-        faculty = await self.session.get(Department, faculty_id)
-        if faculty is None:
-            raise NotFoundError("Факультет не найден")
-        if faculty.type not in {DepartmentType.FACULTY, DepartmentType.INSTITUTE}:
-            raise ValidationError("Выберите факультет или институт")
-        if actor.role not in MANAGERS and actor.department_id != faculty_id:
-            raise ForbiddenError("График относится к другому факультету")
-
-    async def current(self, faculty_id, period_id, actor, *, write=False, review=False):
-        await self.authorize(faculty_id, actor, write=write, review=review)
-        await PeriodService(self.session).get_by_id(period_id)
-        query = select(FacultySchedule).where(
-            FacultySchedule.faculty_id == faculty_id, FacultySchedule.period_id == period_id
-        )
-        if write or review:
-            query = query.with_for_update()
-        return await self.session.scalar(query)
-
-    async def get(self, faculty_id, period_id, actor, *, version=None):
-        schedule = await self.current(faculty_id, period_id, actor)
-        if schedule is None:
-            raise NotFoundError("График ещё не загружен")
-        if version is not None and version != schedule.version:
-            raise ConflictError("График обновился. Откройте актуальную версию")
-        return schedule
-
-    async def upload(self, faculty_id, period_id, filename, content, actor):
-        await self.authorize(faculty_id, actor, write=True)
-        # Serialize initial submissions too, before there is a schedule row to lock.
-        await self.session.get(Department, faculty_id, with_for_update=True)
-        schedule = await self.current(faculty_id, period_id, actor, write=True)
-        await PeriodService(self.session).require_editable(period_id)
-        if schedule and schedule.status != "REJECTED":
-            raise ConflictError("Повторная загрузка доступна после отклонения деканом")
-        if Path(filename).suffix.lower() != ".pdf":
-            raise ValidationError("График необходимо загрузить в формате PDF")
-        key = await run_in_threadpool(save_file, filename, content)
-        if schedule is None:
-            schedule = FacultySchedule(faculty_id=faculty_id, period_id=period_id)
-            self.session.add(schedule)
-        schedule.file_key = key
-        schedule.status = "SUBMITTED"
-        schedule.comment = None
-        try:
-            await self.session.flush()
-            audit(self.session, actor, "schedule.upload", schedule.id)
-            await self.session.commit()
-        except Exception:
-            await self.session.rollback()
-            storage_path(key).unlink(missing_ok=True)
-            raise
-        return schedule
-
-    async def review(self, faculty_id, period_id, data, actor):
-        schedule = await self.current(faculty_id, period_id, actor, review=True)
-        await PeriodService(self.session).require_editable(period_id)
-        if schedule is None:
-            raise NotFoundError("График ещё не загружен")
-        if data.version != schedule.version:
-            raise ConflictError("График обновился. Откройте актуальную версию")
-        if schedule.status != "SUBMITTED":
-            raise ConflictError("На рассмотрении нет новой версии графика")
-        if not data.approved and not (data.comment or "").strip():
-            raise ValidationError("Укажите замечание при отклонении графика")
-        schedule.status = "APPROVED" if data.approved else "REJECTED"
-        schedule.comment = None if data.approved else data.comment.strip()
-        audit(self.session, actor, "schedule.review", schedule.id)
-        await self.session.commit()
-        return schedule
+    return Response(status_code=204)

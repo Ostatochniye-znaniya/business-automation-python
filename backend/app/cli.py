@@ -3,27 +3,41 @@
 import argparse
 import asyncio
 
-from sqlalchemy import select
-
-from app.core.enums import UserRole
-from app.db.base import register_models
+from app.db.queries import execute, lock_plan, rows
 from app.db.session import engine, session_factory
-from app.modules.users.models import User
+from app.modules.users.dependencies import ROLE_NAMES
 
 
 async def bootstrap(external_id: str, full_name: str) -> None:
-    register_models()
     try:
-        async with session_factory() as session:
-            existing = await session.scalar(select(User).where(User.external_id == external_id))
-            if existing:
+        async with session_factory.begin() as db:
+            await lock_plan(db)
+            if await rows(db, "SELECT id FROM users WHERE external_id=:id", id=external_id):
                 raise ValueError("Сотрудник с таким внешним идентификатором уже существует")
-            actor = User(
-                external_id=external_id, full_name=full_name, role=UserRole.ADMIN, is_active=True
+            role = ROLE_NAMES["admin"]
+            found = await rows(db, "SELECT id FROM roles WHERE role_name=:role", role=role)
+            role_id = (
+                found[0]["id"]
+                if found
+                else (
+                    await execute(db, "INSERT INTO roles(role_name) VALUES(:role)", role=role)
+                ).lastrowid
             )
-            session.add(actor)
-            await session.commit()
-            print(f"Создан администратор: id={actor.id}")
+            user_id = (
+                await execute(
+                    db,
+                    "INSERT INTO users(external_id, name) VALUES(:id, :name)",
+                    id=external_id,
+                    name=full_name,
+                )
+            ).lastrowid
+            await execute(
+                db,
+                "INSERT INTO user_role(user_id, role_id) VALUES(:uid, :role)",
+                uid=user_id,
+                role=role_id,
+            )
+        print(f"Создан администратор: id={user_id}")
     finally:
         await engine.dispose()
 

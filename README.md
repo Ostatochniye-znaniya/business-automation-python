@@ -1,73 +1,100 @@
 # Остаточные знания — Московский Политех
 
-Система планирования проверок знаний студентов, ведения результатов и подготовки
-отчётности. Бэкенд — FastAPI и MySQL, фронтенд — Next.js.
+Планирование проверок остаточных знаний, учёт результатов и подготовка отчётов.
 
-## Быстрый запуск
+## Запуск
 
-Скопируйте `.env.example` в `.env`. Укажите одинаковые реквизиты MySQL
-в `MYSQL_*` и `DATABASE_URL`. Для запуска через Compose хост базы в URL — `db`.
-Для входа под демонстрационным пользователем задайте `DEMO_DATA=true`.
+Установите Docker с Compose и скопируйте [`.env.example`](.env.example) в `.env`.
 
-```sh
-docker compose up --build -d
-```
+### Автономный стенд
 
-Приложение будет доступно на <http://localhost:8010/py/login>.
-
-## Локальная разработка
-
-### Фронтенд в Docker
-
-Этот вариант подходит для проверки приложения. После правок интерфейса
-пересоберите сервис. Приложение будет доступно на <http://localhost:8010/py/login>.
+Compose создаст локальную MySQL и загрузит демоданные. На странице входа выберите роль.
 
 ```sh
-docker compose up --build -d frontend
+docker compose up --build --wait
 ```
 
-### Фронтенд с автообновлением
+Приложение будет доступно по адресу <http://localhost:8010/py/login>.
 
-Для частых правок интерфейса запустите Next.js на хосте. Понадобятся Node.js 22+
-и pnpm 11. Бэкенд в примере работает в Docker на порту `8001`.
+Swagger будет доступен по адресу <http://localhost:8001/docs>.
+
+### Стенд с общей базой
+
+В `.env` укажите строку подключения к общей MySQL в `DATABASE_URL`.
+
+**Из исходников**
 
 ```sh
-docker compose up --wait backend
-pnpm --dir frontend install --frozen-lockfile
-pnpm --dir frontend dev
+docker compose -f docker-compose.yml -f docker-compose.production.yml \
+  up --build --no-deps --wait backend frontend
 ```
 
-Приложение будет доступно на <http://localhost:3000/py/login>.
+**Из готовых образов**
 
-### Бэкенд вне Docker
-
-Для отладки FastAPI вне Docker нужен Python 3.12+. Укажите `127.0.0.1`
-вместо `db` в `DATABASE_URL` и откройте Swagger на `http://localhost:8001/docs`.
+Укажите в `BACKEND_IMAGE` и `FRONTEND_IMAGE` полные имена образов с тегами.
 
 ```sh
-docker compose up --wait db
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install -e './backend[dev]'
-alembic -c backend/alembic.ini upgrade head
-python -m uvicorn app.main:app --reload --port 8001
+docker compose -f docker-compose.yml -f docker-compose.production.yml \
+  up --pull always --no-build --no-deps --wait backend frontend
 ```
 
-Для проверок бэкенда используйте `python -m pytest backend/tests` и `ruff check backend`.
-Остальные проверки описаны в [workflow CI](.github/workflows/ci.yml).
+## `.env`
 
-## Продакшн
+<details>
+<summary>Режим работы, порты и образы</summary>
 
-Пуш в `main` запускает сборку в GitHub Actions и деплой образов из GHCR по SSH. [Workflow деплоя](.github/workflows/deploy.yml)
+| Переменная | Назначение |
+| --- | --- |
+| `APP_ENV` | `development` для разработки, `production` для рабочего стенда |
+| `DATABASE_URL` | Подключение к MySQL в формате `mysql+asyncmy://user:password@host:3306/database` |
+| `APP_PORT` | Порт фронтенда на хосте, по умолчанию `8010` |
+| `BACKEND_PORT` | Порт API на хосте, по умолчанию `8001` |
+| `BACKEND_IMAGE` | Имя образа API с тегом |
+| `FRONTEND_IMAGE` | Имя образа фронтенда с тегом |
 
-| Параметр Actions | Тип | Назначение |
-| --- | --- | --- |
-| `SERVER_HOST` | Секрет | Адрес сервера |
-| `SERVER_USER` | Секрет | SSH-пользователь |
-| `SSH_PRIVATE_KEY` | Секрет | Приватный SSH-ключ |
-| `SERVER_PROJECT_DIR` | Переменная | Путь к клону. По умолчанию `~/business-automation` у SSH-пользователя |
+</details>
 
-В каталоге проекта нужен `.env` с `APP_ENV=production`.
-На общем домене Nginx направляет `/py` во фронтенд. [Шаблон Nginx](nginx/py-location.conf)
+<details>
+<summary>Локальная MySQL и демоданные</summary>
 
-Локальный вход в проде отключён. Университетский SSO пока не подключён (ожидается).
+| Переменная | Назначение |
+| --- | --- |
+| `MYSQL_DATABASE` | Имя базы из `DATABASE_URL` |
+| `MYSQL_USER` | Пользователь из `DATABASE_URL` |
+| `MYSQL_PASSWORD` | Пароль пользователя из `DATABASE_URL` |
+| `MYSQL_ROOT_PASSWORD` | Пароль администратора MySQL |
+| `MYSQL_PORT` | Порт MySQL на хосте, по умолчанию `3306` |
+| `DEMO_DATA` | Демоданные и вход по роли. По умолчанию включены только на автономном стенде |
+
+</details>
+
+<details>
+<summary>Вход и справочник студентов</summary>
+
+| Переменная | Назначение |
+| --- | --- |
+| `SHARED_SESSION_SECRET` | Ключ сессии от 32 символов. Обязателен в `production` или при подключении справочника студентов |
+| `NEXT_PUBLIC_ADMIN_AUTH_BASE` | Адрес сервиса входа при сборке фронтенда |
+| `NEXT_PUBLIC_SERVICE_NAME` | Имя приложения в сервисе входа при сборке фронтенда |
+| `SHARED_AUTH_PROFILE_URL` | HTTPS-адрес API для проверки токена и получения профиля |
+| `SHARED_STUDENT_DIRECTORY_URL` | HTTPS-адрес справочника студентов для заполнения шаблона отчёта |
+| `AUTH_INTROSPECTION_URL` | HTTPS-адрес проверки Bearer-токенов, если нет API профиля |
+| `AUTH_INTROSPECTION_CLIENT_ID` | Идентификатор клиента для проверки токенов, если его требует провайдер |
+| `AUTH_INTROSPECTION_CLIENT_SECRET` | Секрет клиента для проверки токенов, если его требует провайдер |
+
+</details>
+
+<details>
+<summary>Хранение файлов в MinIO</summary>
+
+По умолчанию файлы хранятся в Docker-томе `report_files`.
+
+| Переменная | Назначение |
+| --- | --- |
+| `S3_ENDPOINT` | Адрес MinIO, доступный из контейнера API |
+| `S3_BUCKET` | Бакет, по умолчанию `knowledgeapp-documents` |
+| `S3_ACCESS_KEY` | Идентификатор ключа доступа |
+| `S3_SECRET_KEY` | Секретный ключ |
+| `S3_REGION` | Регион, по умолчанию `us-east-1` |
+
+</details>

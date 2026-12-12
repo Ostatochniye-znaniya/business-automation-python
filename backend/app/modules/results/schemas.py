@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from app.core.enums import ParticipationStatus
 
@@ -20,11 +20,8 @@ class TestResultRow(BaseModel):
         return None
 
 
-class TestResultCreate(TestResultRow):
-    knowledge_test_id: int = Field(gt=0)
-
-
 class StatementSave(BaseModel):
+    roster_version: str = Field(pattern=r"^[a-f0-9]{64}$")
     complete: bool = False
     rows: list[dict[str, Any]] = Field(
         description="Вся ведомость. Каждая строка содержит student_id, participation_status "
@@ -37,12 +34,3 @@ class StatementRowError(BaseModel):
     field: str
     message: str
     row_index: int | None = Field(default=None, description="Индекс строки, начиная с нуля")
-
-
-class StatementErrorResponse(BaseModel):
-    detail: list[StatementRowError]
-
-
-class TestResultRead(TestResultCreate):
-    model_config = ConfigDict(from_attributes=True)
-    id: int

@@ -8,9 +8,15 @@ const config: NextConfig = {
   basePath: "/py",
   output: "standalone",
   reactStrictMode: true,
-  experimental: { proxyClientMaxBodySize: "21mb" },
+  experimental: { proxyClientMaxBodySize: "26mb" },
   async redirects() {
-    return [{ source: "/", destination: "/py", basePath: false, permanent: false }];
+    return [
+      { source: "/", destination: "/py", basePath: false, permanent: false },
+      { source: "/lpr/settings/dates", destination: "/lpr/order", permanent: false },
+      { source: "/admin/users", destination: "/access-rights", permanent: false },
+      { source: "/admin/checks", destination: "/admin/processes", permanent: false },
+      { source: "/dof/schedules", destination: "/dof/schedule", permanent: false },
+    ];
   },
   async rewrites() {
     return [

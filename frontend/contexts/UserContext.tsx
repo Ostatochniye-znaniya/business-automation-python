@@ -1,43 +1,12 @@
 "use client";
-import { createContext, useContext, useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
-import { request } from "@/lib/api";
-import { roles, User } from "@/lib/types";
 
-const Context = createContext<{
-  userData: User | null;
-  userStatus: { verbose: string } | null;
-  loading: boolean;
-}>({ userData: null, userStatus: null, loading: true });
-export function UserProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null),
-    [loading, setLoading] = useState(true);
-  const path = usePathname();
-  useEffect(() => {
-    const controller = new AbortController();
-    request<User>("/auth/me", "GET", undefined, controller.signal)
-      .then((value) => {
-        setUser(value);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setUser(null);
-          setLoading(false);
-        }
-      });
-    return () => controller.abort();
-  }, [path]);
-  return (
-    <Context.Provider
-      value={{
-        userData: user,
-        userStatus: user ? { verbose: roles[user.role] } : null,
-        loading,
-      }}
-    >
-      {children}
-    </Context.Provider>
-  );
+import { createContext, useContext } from "react";
+import type { User } from "@/lib/types";
+
+export const UserContext = createContext<User | null>(null);
+
+export function useUser() {
+  const user = useContext(UserContext);
+  if (!user) throw new Error("Профиль пользователя недоступен");
+  return user;
 }
-export const useUser = () => useContext(Context);

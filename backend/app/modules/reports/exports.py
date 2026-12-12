@@ -1,386 +1,130 @@
-from datetime import UTC
+"""Exports use the saved plan and the full roster, independent of UI pagination."""
 
-from sqlalchemy import select
+from fastapi import APIRouter, Query
 
-from app.core.enums import DepartmentType, KnowledgeTestStatus, UserRole
-from app.core.exceptions import ForbiddenError, ValidationError
-from app.core.time import MOSCOW
-from app.modules.departments.models import Department
-from app.modules.periods.service import PeriodService
-from app.modules.results.models import TestResult
-from app.modules.students.service import StudentService
-from app.modules.testing.service import TestingService
-from app.modules.testing.workflow import TestingWorkflow
-from app.modules.users.models import User
-from app.modules.users.service import UserService
+from app.db.queries import one, rows
+from app.modules.reports.documents import csv_bytes
+from app.modules.reports.router import download
+from app.modules.users.dependencies import MANAGER_ROLES, Actor, Session, require_role
+
+router = APIRouter(tags=["exports"])
 
 
-class ExportService:
-    """Export use cases. All bulk queries use eager loading to avoid N+1."""
+@router.get("/recommendations/export")
+async def recommendations(
+    db: Session,
+    actor: Actor,
+    period_id: int = Query(gt=0),
+    faculty_id: int | None = None,
+    study_program_id: int | None = None,
+):
+    require_role(actor, MANAGER_ROLES)
+    data = await rows(
+        db,
+        """SELECT f.faculty_name, p.cypher_of_the_direction, p.name, g.group_number, h.author
+        FROM recommendation_history h JOIN study_groups g ON g.id=h.study_group_id
+        JOIN study_programs p ON p.id=g.study_program_id LEFT JOIN departments d ON d.id=p.department_id
+        LEFT JOIN faculties f ON f.id=d.faculty_id WHERE h.semester_id=:sid
+        AND (:faculty IS NULL OR f.id=:faculty) AND (:program IS NULL OR p.id=:program)
+        ORDER BY f.faculty_name,p.name,g.group_number""",
+        sid=period_id,
+        faculty=faculty_id,
+        program=study_program_id,
+    )
+    return download(
+        csv_bytes(
+            ["Факультет", "Код", "Программа", "Группа", "Выбор"],
+            [list(item.values()) for item in data],
+        ),
+        f"recommended-groups-{period_id}.csv",
+        "text/csv",
+    )
 
-    def __init__(self, session):
-        self.session = session
 
-    # ------------------------------------------------------------------
-    #  Internal helpers — batch-loaded supplementary data
-    # ------------------------------------------------------------------
+@router.get("/recommendations/history")
+async def history(db: Session, actor: Actor, period_id: int = Query(gt=0)):
+    require_role(actor, MANAGER_ROLES)
+    return await rows(
+        db,
+        """SELECT a.id,a.created_at,a.actor_name,a.previous_state,a.new_state,
+        g.group_number FROM audit_logs a LEFT JOIN study_groups g ON CAST(g.id AS CHAR)=a.entity_id
+        WHERE a.action='recommendation.change' AND a.reason=:sid ORDER BY a.id DESC""",
+        sid=str(period_id),
+    )
 
-    async def _load_all_departments(self) -> dict[int, Department]:
-        """Load every department once so the faculty walk is pure in-memory."""
-        rows = (await self.session.scalars(select(Department))).all()
-        return {d.id: d for d in rows}
 
-    async def _load_heads_by_department(
-        self, department_ids: set[int]
-    ) -> dict[int, dict[str, str]]:
-        if not department_ids:
-            return {}
-        users = (
-            await self.session.scalars(
-                select(User).where(
-                    User.department_id.in_(department_ids),
-                    User.role.in_([UserRole.CHAIR_HEAD, UserRole.DEPARTMENT_HEAD]),
-                    User.is_active.is_(True),
-                )
-            )
-        ).all()
-        result: dict[int, dict[str, str]] = {}
-        for dept_id in department_ids:
-            result[dept_id] = {
-                "CHAIR_HEAD": "__________________",
-                "DEPARTMENT_HEAD": "__________________",
-            }
-        for user in users:
-            d = result.setdefault(
-                user.department_id,
-                {
-                    "CHAIR_HEAD": "__________________",
-                    "DEPARTMENT_HEAD": "__________________",
-                },
-            )
-            d[user.role.value] = user.full_name
-        return result
-
-    @staticmethod
-    def _resolve_faculty(test, departments: dict[int, Department]) -> Department | None:
-        group = test.group
-        if not group:
-            return None
-        program = group.program if hasattr(group, "program") else None
-        start_id = group.department_id or (program.faculty_id if program else None)
-        if start_id is None:
-            return None
-        faculty = departments.get(start_id)
-        visited: set[int] = set()
-        while faculty and faculty.type not in {"FACULTY", "INSTITUTE"}:
-            if not faculty.parent_id or faculty.id in visited:
-                return None
-            visited.add(faculty.id)
-            faculty = departments.get(faculty.parent_id)
-        return faculty
-
-    def _build_context(
-        self, test, departments: dict[int, Department], heads: dict[int, dict[str, str]]
-    ) -> dict:
-        group = test.group
-        discipline = test.discipline
-        period = test.period
-        program = group.program if (group and hasattr(group, "program")) else None
-        teacher = test.teacher
-        department = (
-            discipline.department if (discipline and hasattr(discipline, "department")) else None
-        )
-        faculty = self._resolve_faculty(test, departments)
-        faculty_id = faculty.id if faculty else None
-        reports = test.reports_list or []
-        report = reports[0] if reports else None
-        chair_head = ""
-        if discipline and discipline.department_id:
-            chair_head = heads.get(discipline.department_id, {}).get(
-                "CHAIR_HEAD", "__________________"
-            )
-        faculty_head = ""
-        if faculty_id:
-            faculty_head = heads.get(faculty_id, {}).get("DEPARTMENT_HEAD", "__________________")
-        return {
-            "group": group.name if group else "",
-            "discipline": discipline.name if discipline else "",
-            "academic_year": period.academic_year if period else "",
-            "program": f"{program.code or ''} {program.name}".strip() if program else None,
-            "program_code": program.code or "" if program else "",
-            "program_name": program.name if program else "",
-            "faculty": faculty.name if faculty else "",
-            "teacher": ", ".join(item.teacher.full_name for item in test.assignments)
-            if test.assignments
-            else (teacher.full_name if teacher else ""),
-            "department": department.name if department else "",
-            "previous_teacher": report.previous_teacher_name if report else None,
-            "chair_head": chair_head,
-            "faculty_head": faculty_head,
-        }
-
-    # ------------------------------------------------------------------
-    #  Summary  (period-scoped, bulk)
-    # ------------------------------------------------------------------
-
-    async def summary(self, period_id, actor):
-        from app.core.permissions import MANAGERS, require_role
-        from app.modules.reports.documents import csv_bytes
-
-        require_role(actor, MANAGERS)
-        await PeriodService(self.session).get_by_id(period_id)
-        tests = await TestingService(self.session).list_all_by_period(period_id)
-        departments = await self._load_all_departments()
-        dept_ids: set[int] = set()
-        for test in tests:
-            if test.discipline and test.discipline.department_id:
-                dept_ids.add(test.discipline.department_id)
-            group = test.group
-            if group:
-                program = group.program if hasattr(group, "program") else None
-                start_id = group.department_id or (program.faculty_id if program else None)
-                cur = departments.get(start_id) if start_id else None
-                while cur:
-                    dept_ids.add(cur.id)
-                    cur = departments.get(cur.parent_id) if cur.parent_id else None
-        heads = await self._load_heads_by_department(dept_ids)
-        test_ids = [t.id for t in tests]
-        results_by_test: dict[int, list[TestResult]] = {}
-        if test_ids:
-            for row in (
-                (
-                    await self.session.execute(
-                        select(TestResult).where(TestResult.knowledge_test_id.in_(test_ids))
-                    )
-                )
-                .scalars()
-                .all()
-            ):
-                results_by_test.setdefault(row.knowledge_test_id, []).append(row)
-        group_ids = {t.group_id for t in tests if t.group_id}
-        students_by_group = await StudentService(self.session).count_by_groups(group_ids)
-        rows = []
-        for test in tests:
-            if test.status == KnowledgeTestStatus.CANCELLED:
-                continue
-            ctx = self._build_context(test, departments, heads)
-            results = results_by_test.get(test.id, [])
-            reports = test.reports_list or []
-            report = reports[0] if reports else None
-            total_students = students_by_group.get(test.group_id, 0)
-            participated = sum(1 for r in results if r.participation_status == "PASSED")
-            period = test.period
-            rows.append(
-                [
-                    ctx["group"],
-                    ctx["program"],
-                    ctx["discipline"],
-                    ctx["teacher"],
-                    test.status,
-                    len(results),
-                    sum(1 for r in results if r.participation_status == "PASSED"),
-                    sum(1 for r in results if r.participation_status == "ABSENT"),
-                    sum(1 for r in results if r.participation_status == "NOT_ADMITTED"),
-                    report.electronic_status if report else "MISSING",
-                    (report.paper_status if report else "MISSING")
-                    if period.paper_reports_required
-                    else "NOT_REQUIRED",
-                    total_students,
-                    round(100 * participated / total_students, 2) if total_students else 0,
-                    total_students > 0 and 2 * participated >= total_students,
-                ]
-            )
-        return csv_bytes(
+@router.get("/exports/summary/{semester_id}.csv")
+async def summary(semester_id: int, db: Session, actor: Actor):
+    require_role(actor, MANAGER_ROLES)
+    await one(db, "SELECT id FROM semesters WHERE id=:sid", sid=semester_id)
+    tests = await rows(
+        db,
+        """
+        SELECT t.id, g.group_number, p.name program,d.name discipline,t.status,
+        (SELECT GROUP_CONCAT(u.name ORDER BY u.name SEPARATOR ', ') FROM testing_teacher_approval a
+         JOIN users u ON u.id=a.teacher_id WHERE a.testing_id=t.id) teachers,
+        (SELECT COUNT(*) FROM students s WHERE s.group_id=g.id) total,
+        (SELECT COUNT(*) FROM testing_student_results sr WHERE sr.testing_id=t.id) passed,
+        r.status electronic, r.done_in_paper_form paper,
+        COALESCE((SELECT requires_paper_reports FROM orders WHERE semester_id=:sid AND status='issued'
+                  ORDER BY id DESC LIMIT 1),1) requires_paper
+        FROM testing t JOIN study_groups g ON g.id=t.group_id JOIN study_programs p ON p.id=g.study_program_id
+        JOIN disciplines d ON d.id=t.discipline_id LEFT JOIN reports r ON r.id=t.report_id
+        WHERE t.semester_id=:sid AND COALESCE(t.status,'') NOT IN ('cancelled','canceled')
+        ORDER BY g.group_number,d.name,t.id""",
+        sid=semester_id,
+    )
+    absences = await rows(
+        db,
+        """
+        SELECT t.id, SUM(JSON_UNQUOTE(JSON_EXTRACT(a.new_state,'$.status'))='ABSENT') absent,
+        SUM(JSON_UNQUOTE(JSON_EXTRACT(a.new_state,'$.status'))='NOT_ADMITTED') excluded
+        FROM testing t JOIN audit_logs revision ON revision.id=(
+            SELECT MAX(id) FROM audit_logs WHERE entity_type='testing' AND entity_id=CAST(t.id AS CHAR)
+            AND action='testing.statement.save')
+        JOIN audit_logs a ON a.entity_type='testing_statement'
+            AND a.entity_id=CONCAT(t.id,':',revision.new_state) AND a.action='testing.statement.participation'
+        WHERE t.semester_id=:sid GROUP BY t.id""",
+        sid=semester_id,
+    )
+    counts = {a["id"]: (int(a["absent"]), int(a["excluded"])) for a in absences}
+    data = []
+    for test in tests:
+        absent, excluded = counts.get(test["id"], (0, 0))
+        total, passed = test["total"], test["passed"]
+        paper = "SUBMITTED" if test["paper"] else "PENDING"
+        data.append(
             [
-                "Группа",
-                "Профиль",
-                "Дисциплина",
-                "Преподаватель",
-                "Статус",
-                "Записей результатов",
-                "Прошли тестирование",
-                "Не явились",
-                "Не допущены",
-                "Электронный отчёт",
-                "Бумажный отчёт",
-                "Всего студентов в группе",
-                "Участие, %",
-                "Участвовали не менее 50%",
-            ],
-            rows,
+                test["group_number"],
+                test["program"],
+                test["discipline"],
+                test["teachers"],
+                test["status"],
+                passed + absent + excluded,
+                passed,
+                absent,
+                excluded,
+                test["electronic"] or "MISSING",
+                paper if test["requires_paper"] else "NOT_REQUIRED",
+                total,
+                round(100 * passed / total, 2) if total else 0,
+                total > 0 and passed * 2 >= total,
+            ]
         )
-
-    # ------------------------------------------------------------------
-    #  Single-test report  (test-scoped, for PDF / DOCX generation)
-    # ------------------------------------------------------------------
-
-    async def report(self, test_id, actor, *, template=False, pdf=False):
-        # Permission check (may raise ForbiddenError)
-        test = await TestingWorkflow(self.session).get_test(test_id, actor)
-        if not template and test.status != KnowledgeTestStatus.COMPLETED:
-            raise ValidationError("Печатный отчёт доступен после заполнения результатов")
-
-        # Reload with eager-loaded relationships
-        test = await TestingService(self.session).get_by_id_with_relations(test_id)
-        departments = await self._load_all_departments()
-
-        dept_ids: set[int] = set()
-        if test.discipline and test.discipline.department_id:
-            dept_ids.add(test.discipline.department_id)
-        group = test.group
-        if group:
-            program = group.program if hasattr(group, "program") else None
-            start_id = group.department_id or (program.faculty_id if program else None)
-            cur = departments.get(start_id) if start_id else None
-            while cur:
-                dept_ids.add(cur.id)
-                cur = departments.get(cur.parent_id) if cur.parent_id else None
-        heads = await self._load_heads_by_department(dept_ids)
-
-        ctx = self._build_context(test, departments, heads)
-
-        # Load results
-        results = (
-            await self.session.scalars(
-                select(TestResult)
-                .where(TestResult.knowledge_test_id == test_id)
-                .order_by(TestResult.id)
-            )
-        ).all()
-
-        from app.modules.students.models import Student
-
-        names = dict(
-            (
-                await self.session.execute(
-                    select(Student.id, Student.full_name)
-                    .join(TestResult, TestResult.student_id == Student.id)
-                    .where(TestResult.knowledge_test_id == test_id)
-                )
-            ).all()
-        )
-        rows = []
-        for result in results:
-            rows.append(
-                {
-                    "student": names.get(result.student_id, ""),
-                    "intermediate_result": result.intermediate_result,
-                    "testing_result": result.testing_result,
-                    "participation_status": result.participation_status,
-                }
-            )
-        rows.sort(key=lambda row: row["student"])
-
-        if template:
-            students = (
-                await self.session.scalars(
-                    select(Student)
-                    .where(Student.group_id == test.group_id)
-                    .order_by(Student.full_name)
-                )
-            ).all()
-            rows = [{"student": s.full_name} for s in students]
-
-        from starlette.concurrency import run_in_threadpool
-
-        from app.modules.reports.documents import report_docx, report_pdf
-
-        return await run_in_threadpool(report_pdf if pdf else report_docx, ctx, rows, template)
-
-    # ------------------------------------------------------------------
-    #  Schedule  (period-scoped, bulk)
-    # ------------------------------------------------------------------
-
-    async def schedule(self, period_id, actor, department_id=None, signatory=""):
-        from app.core.permissions import PLANNERS, require_role
-
-        require_role(actor, PLANNERS | {UserRole.DEPARTMENT_HEAD, UserRole.TEACHER})
-        period = await PeriodService(self.session).get_by_id(period_id)
-
-        # 1) Load all tests with relationships in one query
-        tests = await TestingService(self.session).list_all_by_period(period_id)
-
-        # 2) Batch-load supplementary data
-        departments = await self._load_all_departments()
-
-        dept_ids: set[int] = set()
-        for test in tests:
-            if test.discipline and test.discipline.department_id:
-                dept_ids.add(test.discipline.department_id)
-            group = test.group
-            if group:
-                program = group.program if hasattr(group, "program") else None
-                start_id = group.department_id or (program.faculty_id if program else None)
-                cur = departments.get(start_id) if start_id else None
-                while cur:
-                    dept_ids.add(cur.id)
-                    cur = departments.get(cur.parent_id) if cur.parent_id else None
-        heads = await self._load_heads_by_department(dept_ids)
-
-        # Pre-compute department subtree if filtering by department
-        subtree: set[int] | None = None
-        if department_id:
-            from app.modules.departments.service import DepartmentService
-
-            faculty = await DepartmentService(self.session).get_by_id(department_id)
-            if faculty.type not in {DepartmentType.FACULTY, DepartmentType.INSTITUTE}:
-                raise ValidationError("Для формирования графика выберите факультет или институт")
-            head = await UserService(self.session).get_head(faculty.id, UserRole.DEPARTMENT_HEAD)
-            if head is None or not head.full_name.strip():
-                raise ValidationError(f"Для подразделения «{faculty.name}» не задан подписант графика")
-            default_position = "Декан" if faculty.type == DepartmentType.FACULTY else "Директор института"
-            position = (head.position or "").strip() or default_position
-            signatory = f"{position} __________________ / {head.full_name.strip()}"
-            subtree = await DepartmentService(self.session).subtree_ids(faculty.id)
-
-        rows = []
-        for test in tests:
-            if test.status == KnowledgeTestStatus.CANCELLED or test.agreement_status != "AGREED":
-                continue
-            try:
-                await TestingWorkflow(self.session).get_test(test.id, actor)
-            except ForbiddenError:
-                continue
-            # Department filter (pure in-memory thanks to eager loading)
-            if subtree is not None:
-                if not test.group:
-                    continue
-                group_department_id = test.group.department_id
-                if group_department_id is None and test.group.program:
-                    group_department_id = test.group.program.faculty_id
-                if group_department_id not in subtree:
-                    continue
-
-            ctx = self._build_context(test, departments, heads)
-            for entry in test.assignments or [test]:
-                rows.append(
-                    [
-                        str(len(rows) + 1),
-                        ctx["group"],
-                        str(ctx["program"] or ""),
-                        ctx["discipline"],
-                        ctx["department"],
-                        entry.teacher.full_name if entry.teacher else "",
-                        entry.scheduled_at.replace(tzinfo=UTC)
-                        .astimezone(MOSCOW)
-                        .strftime("%d.%m.%Y %H:%M")
-                        if entry.scheduled_at
-                        else "",
-                        test.room or "",
-                    ]
-                )
-
-        rows.sort(key=lambda row: (row[1], row[6]))
-        for index, row in enumerate(rows, 1):
-            row[0] = str(index)
-
-        from starlette.concurrency import run_in_threadpool
-
-        from app.modules.reports.documents import schedule_pdf
-
-        return await run_in_threadpool(
-            schedule_pdf,
-            f"График проверки остаточных знаний. {period.name}",
-            rows,
-            signatory or "Декан / Директор __________________ / __________________",
-        )
+    headers = [
+        "Группа",
+        "Профиль",
+        "Дисциплина",
+        "Преподаватель",
+        "Статус",
+        "Записей результатов",
+        "Прошли тестирование",
+        "Не явились",
+        "Не допущены",
+        "Электронный отчёт",
+        "Бумажный отчёт",
+        "Всего студентов в группе",
+        "Участие, %",
+        "Участвовали не менее 50%",
+    ]
+    return download(csv_bytes(headers, data), f"summary-{semester_id}.csv", "text/csv")

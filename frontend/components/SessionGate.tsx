@@ -1,41 +1,39 @@
 "use client";
-import { useEffect } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import { useUser } from "@/contexts/UserContext";
-import { homeFor } from "@/lib/types";
-import AppShell from "./AppShell";
 
-const allowedRoles: Record<string, string[]> = {
-  admin: ["ADMIN"],
-  lpr: ["ADMIN", "LPR"],
-  dof: ["DEPARTMENT_HEAD"],
-  hod: ["CHAIR_HEAD", "DEPARTMENT_RESPONSIBLE", "ADMIN", "LPR"],
-  rod: ["DEPARTMENT_RESPONSIBLE", "ADMIN", "LPR"],
-  teacher: ["TEACHER"],
-  "access-rights": ["ADMIN", "LPR"],
-  guest: ["GUEST"],
-};
+import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import AppShell from "@/components/AppShell";
+import { ApiError, request } from "@/lib/api";
+import { requireLogin } from "@/lib/session";
+import type { User } from "@/lib/types";
+import { UserContext } from "@/contexts/UserContext";
 
-export default function SessionGate({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const { userData, loading } = useUser();
-  const path = usePathname(),
-    router = useRouter();
-  const publicPage = path === "/login";
-  const allowed = allowedRoles[path.split("/")[1]];
-  const denied = Boolean(userData && allowed && !allowed.includes(userData.role));
+export function SessionGate({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const publicPage = path === "/login" || path === "/auth-redirect" || path === "/403";
+  const [user, setUser] = useState<User | null>(null);
+  const [error, setError] = useState("");
+
   useEffect(() => {
-    if (loading || publicPage) return;
-    if (!userData) {
-      router.replace("/login");
+    if (publicPage) {
+      setUser(null);
       return;
     }
-    if (denied) router.replace(homeFor(userData.role));
-  }, [userData, loading, publicPage, denied, router]);
-  if (!publicPage && (loading || !userData || denied))
-    return <p className="session-loading">Загрузка…</p>;
-  return publicPage ? children : <AppShell>{children}</AppShell>;
+    const controller = new AbortController();
+    setError("");
+    request<User>("/users/me", "GET", undefined, controller.signal)
+      .then(setUser)
+      .catch((reason) => {
+        if (controller.signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 401) requireLogin();
+        else if (reason instanceof ApiError && reason.status === 403) window.location.replace("/py/403");
+        else setError("Не удалось получить профиль. Обновите страницу.");
+      });
+    return () => controller.abort();
+  }, [publicPage]);
+
+  if (publicPage) return children;
+  if (error) return <p role="alert">{error}</p>;
+  if (!user) return <p role="status">Загрузка профиля…</p>;
+  return <UserContext.Provider value={user}><AppShell>{children}</AppShell></UserContext.Provider>;
 }

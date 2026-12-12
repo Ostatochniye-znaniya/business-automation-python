@@ -5,10 +5,7 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import get_settings
-from app.db.base import Base, register_models
-
-register_models()
-target_metadata = Base.metadata
+from app.db.tables import metadata as target_metadata
 
 
 def run_migrations_offline() -> None:

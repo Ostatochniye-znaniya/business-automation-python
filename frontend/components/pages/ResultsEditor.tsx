@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Button from "@/components/button/Button";
 import { Notice } from "@/components/Page";
-import { ApiError, getAll, request } from "@/lib/api";
+import { ApiError, request } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
 type Row = {
   student_id: number;
@@ -24,46 +24,27 @@ export default function ResultsEditor({
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [rowErrors, setRowErrors] = useState<Record<number, string[]>>({});
+  const [rosterVersion, setRosterVersion] = useState("");
+  const [editable, setEditable] = useState(true);
+  const statementPath = `/results/${testId}/statement`;
   const action = useAction();
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([
-      request<{ id: number; full_name: string }[]>(
-        `/workflow/testing/${testId}/roster`,
-        "GET",
-        undefined,
-        controller.signal,
-      ),
-      getAll<{
-        student_id: number;
-        intermediate_result: number | null;
-        testing_result: number | null;
-        participation_status: string;
-      }>(`/results?knowledge_test_id=${testId}`, controller.signal),
-    ])
-      .then(([students, results]) => {
-        setRows(
-          students.map((student) => {
-            const result = results.find((row) => row.student_id === student.id);
-            return {
-              student_id: student.id,
-              full_name: student.full_name,
-              intermediate_result: String(result?.intermediate_result ?? ""),
-              testing_result: String(result?.testing_result ?? ""),
-              participation_status: result?.participation_status || "PASSED",
-            };
-          }),
-        );
-        setLoading(false);
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted) {
-          setError(reason.message);
-          setLoading(false);
-        }
-      });
+    request<{ rows: Row[]; editable: boolean; roster_version: string }>(
+      statementPath, "GET", undefined, controller.signal,
+    ).then((value) => {
+      if (controller.signal.aborted) return;
+      setRows(value.rows);
+      setEditable(value.editable);
+      setRosterVersion(value.roster_version);
+      setLoading(false);
+    }).catch((reason: unknown) => {
+      if (controller.signal.aborted) return;
+      setError(reason instanceof Error ? reason.message : "Не удалось загрузить ведомость");
+      setLoading(false);
+    });
     return () => controller.abort();
-  }, [testId]);
+  }, [statementPath]);
   function change(index: number, key: keyof Row, value: string) {
     setRowErrors((current) => {
       const updated = { ...current };
@@ -87,8 +68,9 @@ export default function ResultsEditor({
   async function save(complete = false) {
     setRowErrors({});
     try {
-      await request(`/results/statement/${testId}`, "PUT", {
+      await request(statementPath, "PUT", {
         complete,
+        roster_version: rosterVersion,
         rows: rows.map((row) => ({
           student_id: row.student_id,
           participation_status: row.participation_status,
@@ -145,6 +127,7 @@ export default function ResultsEditor({
                         aria-label={`Промежуточная аттестация ${row.full_name}`}
                         type="number"
                         step="any"
+                        disabled={!editable}
                         value={row.intermediate_result}
                         onChange={(event) =>
                           change(
@@ -158,6 +141,7 @@ export default function ResultsEditor({
                     <td>
                       <select
                         aria-label={`Участие ${row.full_name}`}
+                        disabled={!editable}
                         value={row.participation_status}
                         onChange={(event) =>
                           change(
@@ -177,7 +161,7 @@ export default function ResultsEditor({
                         aria-label={`Результат ${row.full_name}`}
                         type="number"
                         step="any"
-                        disabled={row.participation_status !== "PASSED"}
+                        disabled={!editable || row.participation_status !== "PASSED"}
                         value={row.testing_result}
                         onChange={(event) =>
                           change(index, "testing_result", event.target.value)
@@ -189,17 +173,18 @@ export default function ResultsEditor({
               </tbody>
             </table>
           </div>
+          {!editable && <p>Ведомость доступна только для просмотра.</p>}
           <div className="row-actions">
             <Button
               title="Сохранить результаты"
               color="btn-blue"
-              disabled={action.busy || !rows.length}
+              disabled={!editable || action.busy || !rows.length}
               onClick={() => action.run(() => save())}
             />
             <Button
               title="Завершить ведомость"
               color="btn-green"
-              disabled={action.busy || !rows.length}
+              disabled={!editable || action.busy || !rows.length}
               onClick={() => action.run(() => save(true))}
             />
           </div>
