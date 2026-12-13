@@ -9,6 +9,7 @@ from app.ef.catalog import CHAIR, GROUPS, calendar
 from app.ef.common import editable, latest, manager, page, record, staff
 from app.ef.identity import MANAGER_ROLES, Actor, Session, require_role
 from app.modules.groups.recommendation_schemas import RecommendationSave
+from app.modules.results.assessment import assessment_type
 from app.modules.testing.schemas import AgreementSave, AssignmentsSave, ParticipationSave
 
 router = APIRouter()
@@ -44,14 +45,15 @@ async def checks(db, actor, period=None, tid=None, rid=None):
       dep.name department_name,dep.id chair,f.id faculty_id,f.faculty_name,t.report_id,r.teacher_id,u.name teacher_name,
       t.status,t.room,t.selection_period_start start_date,t.selection_period_end end_date,
       DATE_SUB(TIMESTAMP(DATE(t.scheduled_date),COALESCE(t.scheduled_time,TIME(t.scheduled_date))),INTERVAL 3 HOUR) scheduled_at,
-      r.status review_status,r.review_comment electronic_comment,r.done_in_paper_form paper,r.file_path,
+      r.status review_status,r.review_comment electronic_comment,r.done_in_paper_form paper,r.file_path,r.assessment_type,
       (SELECT COUNT(*) FROM students s WHERE s.group_id=t.group_id) total_students,
       (SELECT COUNT(*) FROM testing_student_results sr WHERE sr.testing_id=t.id) participated_students,
-      a.teacher_id assigned,a.status approval,a.comment
+      a.teacher_id assigned,a.status approval,a.comment,assigned_user.name assigned_teacher_name
     FROM testing t JOIN study_groups g ON g.id=t.group_id JOIN disciplines d ON d.id=t.discipline_id
     LEFT JOIN study_programs p ON p.id=g.study_program_id LEFT JOIN departments dep ON dep.id=p.department_id
     LEFT JOIN faculties f ON f.id=dep.faculty_id LEFT JOIN reports r ON r.id=t.report_id
     LEFT JOIN users u ON u.id=r.teacher_id LEFT JOIN testing_teacher_approval a ON a.testing_id=t.id
+    LEFT JOIN users assigned_user ON assigned_user.id=a.teacher_id
     WHERE """
         + " AND ".join(where)
         + " ORDER BY t.id,a.teacher_id",
@@ -92,6 +94,7 @@ async def checks(db, actor, period=None, tid=None, rid=None):
                 assignments=[],
                 status=status,
                 teacher_id=r["teacher_id"] or r["assigned"],
+                assessment_type=assessment_type(r["assessment_type"]),
                 period_name=s["name"],
                 period_status=s["status"],
                 department_id=r["chair"] + CHAIR if r["chair"] else None,
@@ -119,6 +122,7 @@ async def checks(db, actor, period=None, tid=None, rid=None):
                 dict(
                     id=r["assigned"],
                     teacher_id=r["assigned"],
+                    teacher_name=r["assigned_teacher_name"],
                     start_date=r["start_date"],
                     end_date=r["end_date"],
                     scheduled_at=r["scheduled_at"],

@@ -30,6 +30,12 @@ class ParticipationStatus(StrEnum):
     NOT_ADMITTED = "NOT_ADMITTED"
 
 
+class AssessmentType(StrEnum):
+    EXAM = "EXAM"
+    CREDIT = "CREDIT"
+    GRADED_CREDIT = "GRADED_CREDIT"
+
+
 class KnowledgeTestStatus(StrEnum):
     PLANNED = "PLANNED"
     IN_PROGRESS = "IN_PROGRESS"

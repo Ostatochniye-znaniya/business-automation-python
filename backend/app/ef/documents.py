@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.db.queries import execute, one, rows
+from app.ef.analytical_report import export_analytical_report
 from app.ef.catalog import calendar
 from app.ef.common import editable, latest, manager, page, record
 from app.ef.identity import MANAGER_ROLES, Actor, Session, require_role
@@ -148,6 +149,12 @@ async def summary_csv(pid: int, db: Session, actor: Actor):
     )
 
 
+@router.get("/exports/summary/{pid}.pdf")
+async def summary_pdf(pid: int, db: Session, actor: Actor):
+    content = await export_analytical_report(db, actor, pid)
+    return download(content, f"analytical-report-{pid}.pdf")
+
+
 @router.get("/exports/schedule/{pid}.pdf")
 async def schedule(pid: int, db: Session, actor: Actor, department_id: int | None = None):
     data = []
@@ -155,6 +162,13 @@ async def schedule(pid: int, db: Session, actor: Actor, department_id: int | Non
         if department_id and r["faculty_id"] != department_id:
             continue
         if r["scheduled_at"] and r["status"] != "CANCELLED":
+            teachers = [
+                assignment["teacher_name"]
+                for assignment in r["assignments"]
+                if assignment["agreement_status"] == "AGREED" and assignment["teacher_name"]
+            ]
+            if not r["assignments"] and r["teacher_name"]:
+                teachers.append(r["teacher_name"])
             data.append(
                 [
                     str(len(data) + 1),
@@ -162,7 +176,7 @@ async def schedule(pid: int, db: Session, actor: Actor, department_id: int | Non
                     r["program_name"] or "",
                     r["discipline_name"],
                     r["department_name"] or "",
-                    r["teacher_name"] or "",
+                    ", ".join(teachers),
                     (r["scheduled_at"] + timedelta(hours=3)).strftime("%d.%m.%Y %H:%M"),
                     r["room"] or "",
                 ]

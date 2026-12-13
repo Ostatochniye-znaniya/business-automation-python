@@ -139,6 +139,7 @@ class ReportOverviewService:
                     discipline_name=discipline.name,
                     teacher_name=teacher_name,
                     previous_teacher_name=report.previous_teacher_name if report else None,
+                    assessment_type=test.assessment_type,
                     electronic_status=electronic,
                     electronic_comment=report.electronic_comment if report else None,
                     paper_status=paper if period.paper_reports_required else "NOT_REQUIRED",

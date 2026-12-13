@@ -4,11 +4,12 @@ from pydantic import ValidationError as SchemaValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.enums import KnowledgeTestStatus, ParticipationStatus, UserRole
+from app.core.enums import AssessmentType, KnowledgeTestStatus, ParticipationStatus, UserRole
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.paginated import PaginatedResponse
 from app.core.permissions import MANAGERS, audit, require_role
 from app.modules.reports.models import Report
+from app.modules.results.assessment import grade_error
 from app.modules.results.models import TestResult
 from app.modules.results.schemas import (
     StatementRowError,
@@ -84,6 +85,9 @@ class ResultService:
             raise ValidationError("Студент не относится к группе проверки")
         if message := data.testing_result_error():
             raise ValidationError(message)
+        for value in (data.intermediate_result, data.testing_result):
+            if message := grade_error(value, test.assessment_type):
+                raise ValidationError(message)
         await self.require_editable_report(test.id)
         entity = await self.session.scalar(
             select(TestResult).where(
@@ -121,13 +125,21 @@ class ResultService:
             raise ConflictError("Отзовите отчёт с проверки перед изменением результатов")
 
     async def save_statement(
-        self, test_id: int, rows: list[dict[str, Any]], actor: UserRead, *, complete: bool = False
+        self,
+        test_id: int,
+        rows: list[dict[str, Any]],
+        actor: UserRead,
+        *,
+        complete: bool = False,
+        assessment_type: AssessmentType | None = None,
+        update_assessment: bool = False,
     ) -> list[TestResult]:
         test = await self.get_editable_test(test_id, actor)
         await self.require_editable_report(test.id)
         roster_query = select(Student.id).where(Student.group_id == test.group_id).with_for_update()
         roster = set(await self.session.scalars(roster_query))
-        rows = self.validate_statement(rows, roster)
+        kind = assessment_type if update_assessment else test.assessment_type
+        rows = self.validate_statement(rows, roster, kind)
         if not rows:
             raise ConflictError("В группе нет студентов для заполнения ведомости")
         existing = {
@@ -145,15 +157,23 @@ class ResultService:
             for field, value in row.model_dump().items():
                 setattr(result, field, value)
             saved.append(result)
-        test.status = (
-            KnowledgeTestStatus.COMPLETED if complete else KnowledgeTestStatus.IN_PROGRESS
+        test.assessment_type = kind
+        test.status = KnowledgeTestStatus.COMPLETED if complete else KnowledgeTestStatus.IN_PROGRESS
+        audit(
+            self.session,
+            actor,
+            "testing.complete" if complete else "result.save_statement",
+            test.id,
         )
-        audit(self.session, actor, "testing.complete" if complete else "result.save_statement", test.id)
         await self.session.commit()
         return saved
 
     @staticmethod
-    def validate_statement(raw_rows: list[dict[str, Any]], roster: set[int]) -> list[TestResultRow]:
+    def validate_statement(
+        raw_rows: list[dict[str, Any]],
+        roster: set[int],
+        assessment_type: AssessmentType | None = None,
+    ) -> list[TestResultRow]:
         seen: set[int] = set()
         errors: list[StatementRowError] = []
         rows: list[TestResultRow] = []
@@ -187,6 +207,8 @@ class ResultService:
                 value = getattr(row, field)
                 if value is not None and abs(value) > MAX_GRADE_MAGNITUDE:
                     row_errors.setdefault(field, "Оценка выходит за допустимый числовой диапазон")
+                if message := grade_error(value, assessment_type):
+                    row_errors.setdefault(field, message)
             errors.extend(
                 StatementRowError(
                     student_id=row.student_id, row_index=index, field=field, message=message

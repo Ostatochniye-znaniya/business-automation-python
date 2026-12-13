@@ -330,6 +330,41 @@ async def test_sheet_saves_atomically_and_completes(client, workflow):
     assert (await client.get(f"/api/testing/{identifier}")).json()["status"] == "COMPLETED"
 
 
+async def test_analytical_pdf_uses_saved_assessment_and_skips_unfinished_checks(client, workflow):
+    manager = workflow["actor"]
+    identifier = await prepare_agreed_test(client, workflow)
+    endpoint = f"/api/results/statement/{identifier}"
+    url = "/api/exports/summary/1.pdf"
+    assert (await client.get(url)).status_code == 403
+    row = {
+        "student_id": 1,
+        "participation_status": "PASSED",
+        "intermediate_result": 1,
+        "testing_result": 0,
+    }
+    bad = await client.put(
+        endpoint, json={"assessment_type": "EXAM", "complete": True, "rows": [row]}
+    )
+    assert bad.status_code == 422
+    assert {item["field"] for item in bad.json()["detail"]} == {
+        "intermediate_result",
+        "testing_result",
+    }
+    saved = await client.put(
+        endpoint, json={"assessment_type": "CREDIT", "complete": True, "rows": [row]}
+    )
+    assert saved.status_code == 200
+    workflow["actor"] = manager
+    response = await client.get(url)
+    assert response.status_code == 200
+    pages = PdfReader(io.BytesIO(response.content)).pages
+    assert "Оглавление" in pages[1].extract_text()
+    content = "\n".join(page.extract_text() for page in pages[2:])
+    assert "Таблица 1" in content and "Таблица 2" in content and "Таблица 3" in content
+    assert "100,00%" in content and "-100,00 п.п." in content
+    assert (await client.get("/api/exports/summary/1.csv")).status_code == 200
+
+
 async def test_result_rejects_student_from_another_group(client, workflow):
     identifier = await prepare_agreed_test(client, workflow)
     session = workflow["session"]

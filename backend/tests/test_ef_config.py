@@ -1,10 +1,12 @@
+from datetime import date
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.ef import identity
+from app.ef import catalog, identity
 from app.ef.auth import public_user
 from app.integrations import student_directory
 from app.modules.reports import storage
@@ -67,6 +69,28 @@ def test_student_directory():
     assert student_directory.parse_roster(
         {"result": {"students": [{"surname": "Иванов", "name": "Иван"}]}}
     ) == {1: "Иванов Иван"}
+
+
+async def test_calendar_normalizes_dates_from_saved_period_settings(monkeypatch):
+    monkeypatch.setattr(catalog, "semester_position", lambda: 4053)
+    monkeypatch.setattr(
+        catalog,
+        "rows",
+        AsyncMock(return_value=[
+            {"id": 9, "semester_year": 2026, "semester_part": 2, "closed": 0, "paper": None}
+        ]),
+    )
+    snapshots = AsyncMock(return_value={})
+    monkeypatch.setattr(catalog, "latest", snapshots)
+
+    before = (await catalog.calendar(None))[9]
+    snapshots.return_value = {9: {**before, "start_date": "2026-09-10", "end_date": "2027-01-20"}}
+    after = (await catalog.calendar(None))[9]
+
+    assert before["start_date"] == date(2026, 9, 1)
+    assert after["start_date"] == date(2026, 9, 10)
+    assert after["end_date"] == date(2027, 1, 20)
+    assert f"{after['end_date']:%d.%m.%Y}" == "20.01.2027"
 
 
 def test_storage(monkeypatch, tmp_path):
