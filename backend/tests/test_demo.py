@@ -117,7 +117,7 @@ async def test_startup_respects_demo_flag_and_disposes_engine(application, monke
     async def factory():
         yield session
 
-    monkeypatch.setattr(main, "get_settings", lambda: SimpleNamespace(DEMO_DATA=enabled))
+    monkeypatch.setattr(main, "get_settings", lambda: SimpleNamespace(DEMO_DATA=enabled, DATABASE_LAYOUT="python"))
     monkeypatch.setattr(main, "session_factory", factory)
     monkeypatch.setattr(main, "seed_demo_data", seed)
     monkeypatch.setattr(main, "engine", SimpleNamespace(dispose=dispose))

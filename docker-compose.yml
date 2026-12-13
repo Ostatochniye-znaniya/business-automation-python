@@ -19,12 +19,17 @@ services:
     build: ./backend
     env_file: .env
     environment:
-      DEMO_DATA: ${DEMO_DATA:-false}
+      DATABASE_LAYOUT: ef
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
+      APP_ENV: ${APP_ENV:-development}
+      DEMO_DATA: ${DEMO_DATA:-true}
+      REPORT_STORAGE_DIR: /code/storage/reports
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8001}:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
+        required: false
     restart: unless-stopped
     volumes:
       - report_files:/code/storage
@@ -34,24 +39,28 @@ services:
       timeout: 5s
       retries: 5
   migrate:
+    profiles: [standalone]
     build: ./backend
-    env_file: .env
-    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
+    command: ["python", "-m", "app.db.bootstrap"]
     depends_on:
       db:
         condition: service_healthy
   db:
+    profiles: [standalone]
     image: mysql:8.4
     environment:
-      MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
-      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-}
+      MYSQL_USER: ${MYSQL_USER:-}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
     ports:
       - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     restart: unless-stopped
     volumes:
-      - mysql_data:/var/lib/mysql
+      - mysql_ef_data:/var/lib/mysql
     healthcheck:
       test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u $$MYSQL_USER -D $$MYSQL_DATABASE -e 'SELECT 1'"]
       interval: 10s
@@ -59,5 +68,5 @@ services:
       retries: 15
       start_period: 30s
 volumes:
-  mysql_data:
+  mysql_ef_data:
   report_files:

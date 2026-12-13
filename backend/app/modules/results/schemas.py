@@ -25,6 +25,7 @@ class TestResultCreate(TestResultRow):
 
 
 class StatementSave(BaseModel):
+    roster_version: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     complete: bool = False
     rows: list[dict[str, Any]] = Field(
         description="Вся ведомость. Каждая строка содержит student_id, participation_status "

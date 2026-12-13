@@ -1,0 +1,42 @@
+"""Initialize an empty local MySQL database from the EF schema snapshot."""
+
+import asyncio
+
+from sqlalchemy import inspect
+from sqlalchemy.engine import Connection, make_url
+
+from app.core.config import get_settings
+from app.db.tables import EF_MIGRATIONS, metadata
+
+
+def create_schema(connection: Connection) -> None:
+    if set(inspect(connection).get_table_names()) - {"alembic_version"}:
+        raise RuntimeError("Для инициализации стенда нужна пустая база")
+    metadata.create_all(connection)
+    connection.execute(
+        metadata.tables["__EFMigrationsHistory"].insert(),
+        [{"MigrationId": name, "ProductVersion": "8.0.2"} for name in EF_MIGRATIONS],
+    )
+    connection.execute(metadata.tables["testing_planning_state"].insert().values(id=1, version=0))
+    connection.execute(
+        metadata.tables["order_number_sequence"].insert().values(id=1, last_number=0)
+    )
+
+
+async def main():
+    from app.db.schema import verify_schema
+    from app.db.session import engine
+
+    if get_settings().APP_ENV not in {"development", "test"} or make_url(get_settings().DATABASE_URL).host != "db":
+        raise RuntimeError("Инициализация разрешена только для локального сервиса db")
+    try:
+        async with engine.begin() as connection:
+            if not await connection.run_sync(lambda conn: inspect(conn).get_table_names()):
+                await connection.run_sync(create_schema)
+            await verify_schema(connection)
+    finally:
+        await engine.dispose()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

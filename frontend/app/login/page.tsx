@@ -9,15 +9,24 @@ export default function Login() {
     [selected, setSelected] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const [sso, setSso] = useState("");
   useEffect(() => {
     request<User[]>("/auth/dev-users")
-      .then((rows) => {
+      .then(async (rows) => {
+        if (!rows.length) {
+          const { base, service } = await request<{base: string; service: string}>("/auth/config");
+          const target = new URL("auth", base.replace(/\/?$/, "/"));
+          target.searchParams.set("service_name", service);
+          target.searchParams.set("return_url", location.origin + "/py/auth-redirect");
+          setSso(target.toString());
+          return;
+        }
         setUsers(rows);
         setSelected(String(rows[0]?.id || ""));
       })
       .catch(() =>
         setError(
-          "Локальный вход отключён. Университетская авторизация пока не подключена.",
+          "Не удалось получить настройки входа.",
         ),
       );
   }, []);
@@ -38,7 +47,8 @@ export default function Login() {
     <main className="login-card">
       <img src="/py/mpu_logo_l.png" width="220" alt="Московский Политех" />
       <h1>Проверка остаточных знаний</h1>
-      <p>Локальный стенд. Выберите сотрудника для входа.</p>
+      {sso && <Button title="Войти через университет" color="btn-blue" onClick={() => location.assign(sso)} />}
+      {users.length > 0 && <p>Локальный стенд. Выберите сотрудника для входа.</p>}
       <Notice text={error} error />
       {users.length > 0 && (
         <>
