@@ -11,7 +11,7 @@ from app.core.enums import DepartmentType, KnowledgeTestStatus, UserRole
 from app.core.enums import TestingPeriodStatus as PeriodStatus
 from app.modules.departments.models import Department
 from app.modules.disciplines.models import Discipline
-from app.modules.groups.models import GroupPeriod, StudyGroup
+from app.modules.groups.models import GroupPeriod, StudyGroup, StudyProgram
 from app.modules.groups.recommendation_models import GroupRecommendation
 from app.modules.periods.models import TestingPeriod as Period
 from app.modules.reports.models import Report
@@ -1045,6 +1045,58 @@ async def test_pdf_schedule_exports_only_agreed_non_cancelled_checks(
     assert "261-002 Дисциплина 2 Кафедра Преподаватель 24.11.2026 13:30 Б-202" in text
     assert "261-003" not in text
     assert "В-303" not in text
+
+
+async def test_pdf_schedule_filters_two_faculties(client, workflow):
+    session = workflow["session"]
+    session.add(Department(id=3, name="Второй факультет", type=DepartmentType.FACULTY))
+    await session.flush()
+    session.add_all(
+        [
+            Department(id=4, name="Вторая кафедра", parent_id=3, type=DepartmentType.DEPARTMENT),
+            User(id=5, full_name="Декан первого", role=UserRole.DEPARTMENT_HEAD, department_id=1),
+            User(id=6, full_name="Декан второго", role=UserRole.DEPARTMENT_HEAD, department_id=3),
+            StudyProgram(id=1, name="Вторая программа", faculty_id=3),
+        ]
+    )
+    await session.flush()
+    session.add_all(
+        [
+            StudyGroup(id=2, name="262-002", department_id=4),
+            StudyGroup(id=3, name="262-003", study_program_id=1),
+        ]
+    )
+    await session.flush()
+    session.add_all(
+        [
+            KnowledgeTest(
+                period_id=1,
+                group_id=group_id,
+                discipline_id=1,
+                teacher_id=3,
+                agreement_status="AGREED",
+            )
+            for group_id in (1, 2, 3)
+        ]
+    )
+    await session.commit()
+
+    for faculty_id, present, absent, signatory in [
+        (1, ["261-001"], ["262-002", "262-003"], "Декан первого"),
+        (3, ["262-002", "262-003"], ["261-001"], "Декан второго"),
+    ]:
+        response = await client.get(
+            "/api/exports/schedule/1.pdf", params={"department_id": faculty_id}
+        )
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "application/pdf"
+        pdf = PdfReader(io.BytesIO(response.content))
+        text = " ".join(page.extract_text() for page in pdf.pages)
+        for group in present:
+            assert group in text
+        for group in absent:
+            assert group not in text
+        assert signatory in text
 
 
 async def test_import_is_atomic_and_preserves_existing_roles(client, workflow):

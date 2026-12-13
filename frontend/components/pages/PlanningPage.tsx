@@ -359,7 +359,13 @@ export default function PlanningPage({
         <Button
           title="Скачать график PDF"
           color="btn-blue"
-          disabled={!periods.id || !facultyId || action.busy}
+          disabled={
+            !periods.id ||
+            departments.loading ||
+            !!departments.error ||
+            !faculties.some((unit) => String(unit.id) === facultyId) ||
+            action.busy
+          }
           onClick={() =>
             action.run(() =>
               download(
@@ -370,6 +376,9 @@ export default function PlanningPage({
           }
         />
       </div>
+      {!departments.loading && !departments.error && faculties.length === 0 && (
+        <p>Нет доступных факультетов или институтов для формирования графика.</p>
+      )}
       {mode === "schedule" && <ScheduleSubmission key={periods.id} periodId={periods.id} />}
     </Page>
   );
