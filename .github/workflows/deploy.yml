@@ -1,14 +1,14 @@
-name: Deploy to production
+name: Publish images and deploy
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   contents: read
 
 concurrency:
-  group: knowledge-production
+  group: knowledge-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -16,7 +16,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   images:
-    name: Build and publish production images
+    name: Build and publish images
     runs-on: ubuntu-latest
     needs: checks
     permissions:
@@ -24,8 +24,8 @@ jobs:
       packages: write
     env:
       COMPOSE_FILE: docker-compose.yml:docker-compose.production.yml
-      COMPOSE_PROJECT_NAME: knowledge-production-smoke
-      IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_PROJECT_NAME: knowledge-smoke
+      IMAGE_TAG: ${{ github.ref_name == 'develop' && 'develop-' || '' }}${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     outputs:
       backend: ${{ steps.tags.outputs.BACKEND_IMAGE }}
       frontend: ${{ steps.tags.outputs.FRONTEND_IMAGE }}
@@ -61,6 +61,7 @@ jobs:
 
   deploy:
     name: Deploy to server
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: images
     permissions:
