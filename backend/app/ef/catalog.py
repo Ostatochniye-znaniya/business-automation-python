@@ -36,6 +36,10 @@ async def calendar(db):
             paper_reports_required=False,
         )
         item.update(policies.get(i, {}))
+        # Audit snapshots use JSON dates while defaults already use date objects.
+        for field in ("start_date", "end_date"):
+            if isinstance(item[field], str):
+                item[field] = date.fromisoformat(item[field])
         if s["paper"] is not None:
             item["paper_reports_required"] = bool(s["paper"])
         if s["closed"]:

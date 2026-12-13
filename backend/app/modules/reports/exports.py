@@ -214,6 +214,86 @@ class ExportService:
     #  Single-test report  (test-scoped, for PDF / DOCX generation)
     # ------------------------------------------------------------------
 
+    async def summary_pdf(self, period_id, actor) -> bytes:
+        from datetime import date
+
+        from starlette.concurrency import run_in_threadpool
+
+        from app.core.exceptions import ValidationError
+        from app.core.permissions import MANAGERS, require_role
+        from app.modules.orders.models import Order
+        from app.modules.reports.analysis_data import (
+            Analysis,
+            ReportCheck,
+            ReportOrder,
+            ReportPeriod,
+            StudentOutcome,
+        )
+        from app.modules.reports.analytical_pdf import analytical_pdf
+
+        require_role(actor, MANAGERS)
+        period = await PeriodService(self.session).get_by_id(period_id)
+        tests = [
+            test
+            for test in await TestingService(self.session).list_all_by_period(period_id)
+            if test.status == KnowledgeTestStatus.COMPLETED
+        ]
+        if not tests:
+            raise ValidationError("В выбранном семестре нет завершённых ведомостей")
+        departments = await self._load_all_departments()
+        outcomes = {test.id: [] for test in tests}
+        results = await self.session.scalars(
+            select(TestResult).where(TestResult.knowledge_test_id.in_(outcomes))
+        )
+        for result in results:
+            outcomes[result.knowledge_test_id].append(
+                StudentOutcome(
+                    result.student_id,
+                    result.participation_status,
+                    result.intermediate_result,
+                    result.testing_result,
+                )
+            )
+
+        analysis = Analysis()
+        for test in tests:
+            faculty = self._resolve_faculty(test, departments)
+            program = test.group.program
+            analysis.add(
+                ReportCheck(
+                    group_id=test.group_id,
+                    discipline_id=test.discipline_id,
+                    faculty_id=faculty.id if faculty else None,
+                    faculty_name=faculty.name if faculty else None,
+                    program_id=program.id if program else None,
+                    program_name=" ".join(filter(None, (program.code, program.name)))
+                    if program
+                    else "",
+                    kind=test.assessment_type,
+                ),
+                outcomes[test.id],
+            )
+        issued = await self.session.scalar(
+            select(Order)
+            .where(Order.period_id == period_id, Order.draft.is_(False))
+            .order_by(Order.date.desc(), Order.id.desc())
+            .limit(1)
+        )
+        order = None
+        if issued:
+            start = issued.details.get("testingStartDate")
+            end = issued.details.get("testingEndDate")
+            order = ReportOrder(
+                issued.number,
+                date.fromisoformat(issued.date),
+                date.fromisoformat(start) if start else None,
+                date.fromisoformat(end) if end else None,
+            )
+        dates = ReportPeriod(
+            period.name, period.academic_year, period.semester, period.start_date, period.end_date
+        )
+        return await run_in_threadpool(analytical_pdf, dates, order, analysis)
+
     async def report(self, test_id, actor, *, template=False, pdf=False):
         # Permission check (may raise ForbiddenError)
         test = await TestingWorkflow(self.session).get_test(test_id, actor)
@@ -327,8 +407,12 @@ class ExportService:
                 raise ValidationError("Для формирования графика выберите факультет или институт")
             head = await UserService(self.session).get_head(faculty.id, UserRole.DEPARTMENT_HEAD)
             if head is None or not head.full_name.strip():
-                raise ValidationError(f"Для подразделения «{faculty.name}» не задан подписант графика")
-            default_position = "Декан" if faculty.type == DepartmentType.FACULTY else "Директор института"
+                raise ValidationError(
+                    f"Для подразделения «{faculty.name}» не задан подписант графика"
+                )
+            default_position = (
+                "Декан" if faculty.type == DepartmentType.FACULTY else "Директор института"
+            )
             position = (head.position or "").strip() or default_position
             signatory = f"{position} __________________ / {head.full_name.strip()}"
             subtree = await DepartmentService(self.session).subtree_ids(faculty.id)

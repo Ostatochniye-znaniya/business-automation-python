@@ -40,7 +40,12 @@ async def save_statement(
 ):
     try:
         return await ResultService(session).save_statement(
-            test_id, data.rows, actor, complete=data.complete
+            test_id,
+            data.rows,
+            actor,
+            complete=data.complete,
+            assessment_type=data.assessment_type,
+            update_assessment="assessment_type" in data.model_fields_set,
         )
     except InvalidStatementError as exc:
         raise HTTPException(

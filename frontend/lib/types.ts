@@ -73,6 +73,8 @@ export interface KnowledgeTest {
   agreement_comment: string | null;
   assignments: { teacher_id: number; start_date: string | null; end_date: string | null; scheduled_at: string | null; agreement_status: string; agreement_comment: string | null }[];
 }
+export type AssessmentType = "EXAM" | "CREDIT" | "GRADED_CREDIT";
+
 export interface ReportRow {
   knowledge_test_id: number;
   report_id: number | null;
@@ -88,6 +90,7 @@ export interface ReportRow {
   discipline_name: string;
   teacher_name: string | null;
   previous_teacher_name: string | null;
+  assessment_type?: AssessmentType | null;
   electronic_status: string;
   electronic_comment: string | null;
   paper_status: string;

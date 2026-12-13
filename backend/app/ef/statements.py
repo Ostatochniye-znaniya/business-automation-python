@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.ef.identity import Actor, CurrentUser, Session
+from app.modules.results.assessment import assessment_type, grade_value
 from app.modules.results.schemas import StatementSave
 from app.modules.results.service import InvalidStatementError, ResultService
 
@@ -49,7 +50,7 @@ async def selection(session: AsyncSession, testing_id: int, actor: CurrentUser, 
         text(
             """
             SELECT t.group_id, t.semester_id, t.discipline_id, t.report_id, t.status,
-                   r.status AS report_status, r.file_path, a.status AS approval,
+                   r.status AS report_status, r.file_path, r.assessment_type, a.status AS approval,
                    EXISTS (SELECT 1 FROM testing other
                            WHERE other.report_id = t.report_id AND other.id <> t.id) AS shared_report
             FROM testing t
@@ -155,8 +156,15 @@ async def get_statement(testing_id: TestingId, session: Session, actor: Actor, r
     results, assessments = await stored_grades(session, testing_id, testing["report_id"])
     verify_numbering(roster, results, assessments)
     participation = await participation_statuses(session, testing_id)
+    kind = assessment_type(testing["assessment_type"])
+
+    def display_grade(value: str) -> str:
+        normalized = grade_value(value, kind) if kind else None
+        return str(normalized) if normalized is not None else value
+
     return {
         "roster_version": roster_version(roster),
+        "assessment_type": kind,
         "editable": is_editable(testing)
         and all(row["source_system"] == SOURCE for row in results.values()),
         "rows": [
@@ -164,10 +172,12 @@ async def get_statement(testing_id: TestingId, session: Session, actor: Actor, r
                 "student_id": number,
                 "full_name": name,
                 "participation_status": participation.get(number, "PASSED"),
-                "intermediate_result": assessments[number]["assessment_value"]
+                "intermediate_result": display_grade(assessments[number]["assessment_value"])
                 if number in assessments
                 else "",
-                "testing_result": results[number]["result_value"] if number in results else "",
+                "testing_result": display_grade(results[number]["result_value"])
+                if number in results
+                else "",
             }
             for number, name in roster.items()
         ],
@@ -191,12 +201,6 @@ async def save_statement(
         raise HTTPException(
             status_code=409, detail="Список группы изменился. Откройте ведомость заново"
         )
-    try:
-        rows = ResultService.validate_statement(data.rows, set(roster))
-    except InvalidStatementError as exc:
-        raise HTTPException(
-            status_code=422, detail=[row.model_dump() for row in exc.errors]
-        ) from exc
     now = datetime.now(UTC).replace(tzinfo=None)
     revision = uuid4().hex
 
@@ -218,6 +222,18 @@ async def save_statement(
         ):
             raise HTTPException(status_code=409, detail="Список группы изменился")
         report_id = current["report_id"]
+        update_assessment = "assessment_type" in data.model_fields_set
+        kind = (
+            data.assessment_type
+            if update_assessment
+            else assessment_type(current["assessment_type"])
+        )
+        try:
+            rows = ResultService.validate_statement(data.rows, set(roster), kind)
+        except InvalidStatementError as exc:
+            raise HTTPException(
+                status_code=422, detail=[row.model_dump() for row in exc.errors]
+            ) from exc
         results, assessments = await stored_grades(session, testing_id, report_id)
         verify_numbering(roster, results, assessments)
         if any(row["source_system"] != SOURCE for row in results.values()):
@@ -274,6 +290,11 @@ async def save_statement(
                     VALUES (:report, :student, :name, :score)
                 """),
                 interim,
+            )
+        if update_assessment:
+            await session.execute(
+                text("UPDATE reports SET assessment_type = :kind WHERE id = :id"),
+                {"kind": kind.value.lower() if kind else None, "id": report_id},
             )
         await session.execute(
             text("UPDATE testing SET status = :status WHERE id = :id"),

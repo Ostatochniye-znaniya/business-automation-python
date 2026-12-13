@@ -63,6 +63,7 @@ class ReportOverview(BaseModel):
     discipline_name: str
     teacher_name: str | None
     previous_teacher_name: str | None = None
+    assessment_type: str | None = None
     electronic_status: str
     electronic_comment: str | None
     paper_status: str

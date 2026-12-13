@@ -42,6 +42,19 @@ async def summary(period_id: int, session: Session, actor: Actor):
     )
 
 
+@router.get("/summary/{period_id}.pdf")
+async def summary_pdf(period_id: int, session: Session, actor: Actor):
+    content = await ExportService(session).summary_pdf(period_id, actor)
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="analytical-report-{period_id}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.get("/schedule/{period_id}.pdf")
 async def schedule(
     period_id: int,

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import Date, Enum, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.enums import KnowledgeTestStatus
+from app.core.enums import AssessmentType, KnowledgeTestStatus
 from app.db.base import Base
 
 if TYPE_CHECKING:
@@ -24,6 +24,9 @@ class KnowledgeTest(Base):
     teacher_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     status: Mapped[KnowledgeTestStatus] = mapped_column(
         Enum(KnowledgeTestStatus), default=KnowledgeTestStatus.PLANNED
+    )
+    assessment_type: Mapped[AssessmentType | None] = mapped_column(
+        Enum(AssessmentType, native_enum=False, length=16)
     )
     scheduled_at: Mapped[datetime | None] = mapped_column()
     agreement_status: Mapped[str] = mapped_column(String(16), default="PROPOSED")
@@ -55,6 +58,7 @@ class TestAssignment(Base):
     agreement_status: Mapped[str] = mapped_column(String(16), default="PROPOSED")
     agreement_comment: Mapped[str | None] = mapped_column(Text)
     teacher: Mapped["User"] = relationship(lazy="selectin")
+
 
 class GroupParticipation(Base):
     __tablename__ = "group_participation"

@@ -384,13 +384,26 @@ export default function ReportsPage() {
         </>
       )}
       {manager && periods.id && (
-        <div>
+        <div className="row-actions">
           <Button
             title="Скачать сводный отчёт CSV"
             color="btn-blue"
             onClick={() =>
               action.run(() =>
                 download(`/exports/summary/${periods.id}.csv`, "summary.csv"),
+              )
+            }
+          />
+          <Button
+            title="Скачать аналитический отчёт PDF"
+            color="btn-blue"
+            disabled={action.busy}
+            onClick={() =>
+              action.run(() =>
+                download(
+                  `/exports/summary/${periods.id}.pdf`,
+                  `analytical-report-${periods.id}.pdf`,
+                ),
               )
             }
           />
@@ -653,6 +666,7 @@ export default function ReportsPage() {
           <ResultsEditor
             key={editing.knowledge_test_id}
             testId={editing.knowledge_test_id}
+            initialAssessment={editing.assessment_type}
             onSaved={rows.reload}
             onCompleted={() => {
               setEditing(null);

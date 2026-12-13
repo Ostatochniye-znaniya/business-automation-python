@@ -4,6 +4,7 @@ import Button from "@/components/button/Button";
 import { Notice } from "@/components/Page";
 import { ApiError, getAll, request } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
+import type { AssessmentType } from "@/lib/types";
 type Row = {
   student_id: number;
   full_name: string;
@@ -13,14 +14,18 @@ type Row = {
 };
 export default function ResultsEditor({
   testId,
+  initialAssessment,
   onSaved,
   onCompleted,
 }: {
   testId: number;
+  initialAssessment?: AssessmentType | null;
   onSaved: () => void;
   onCompleted: () => void;
 }) {
   const [version, setVersion] = useState<string>();
+  const [assessment, setAssessment] = useState<AssessmentType | "">(initialAssessment ?? "");
+  const [assessmentChanged, setAssessmentChanged] = useState(false);
   const [rows, setRows] = useState<Row[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
@@ -92,6 +97,7 @@ export default function ResultsEditor({
       await request(`/results/statement/${testId}`, "PUT", {
         complete,
         roster_version: version,
+        ...(assessmentChanged ? { assessment_type: assessment || null } : {}),
         rows: rows.map((row) => ({
           student_id: row.student_id,
           participation_status: row.participation_status,
@@ -122,6 +128,24 @@ export default function ResultsEditor({
         <p>Загрузка ведомости…</p>
       ) : (
         <>
+          <label>
+            Форма контроля
+            <select
+              aria-label="Форма контроля"
+              value={assessment}
+              onChange={(event) => {
+                setAssessment(event.target.value as AssessmentType | "");
+                setAssessmentChanged(true);
+                setRowErrors({});
+              }}
+            >
+              <option value="">Не указана</option>
+              <option value="EXAM">Экзамен</option>
+              <option value="CREDIT">Зачёт</option>
+              <option value="GRADED_CREDIT">Дифференцированный зачёт</option>
+            </select>
+          </label>
+          {assessment === "CREDIT" && <p>1 — зачтено, 0 — не зачтено.</p>}
           <div className="table-wrapper">
             <table className="table-container">
               <thead>

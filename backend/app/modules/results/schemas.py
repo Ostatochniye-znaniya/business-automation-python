@@ -2,7 +2,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.enums import ParticipationStatus
+from app.core.enums import AssessmentType, ParticipationStatus
 
 
 class TestResultRow(BaseModel):
@@ -27,6 +27,7 @@ class TestResultCreate(TestResultRow):
 class StatementSave(BaseModel):
     roster_version: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     complete: bool = False
+    assessment_type: AssessmentType | None = None
     rows: list[dict[str, Any]] = Field(
         description="Вся ведомость. Каждая строка содержит student_id, participation_status "
         "и оценки intermediate_result и testing_result."
