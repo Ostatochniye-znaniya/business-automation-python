@@ -24,7 +24,7 @@ export default function SessionGate({
   const { userData, loading } = useUser();
   const path = usePathname(),
     router = useRouter();
-  const publicPage = path === "/login";
+  const publicPage = path === "/login" || path === "/auth-redirect";
   const allowed = allowedRoles[path.split("/")[1]];
   const denied = Boolean(userData && allowed && !allowed.includes(userData.role));
   useEffect(() => {

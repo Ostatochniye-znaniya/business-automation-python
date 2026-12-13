@@ -20,6 +20,7 @@ export default function ResultsEditor({
   onSaved: () => void;
   onCompleted: () => void;
 }) {
+  const [version, setVersion] = useState<string>();
   const [rows, setRows] = useState<Row[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
@@ -28,7 +29,7 @@ export default function ResultsEditor({
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
-      request<{ id: number; full_name: string }[]>(
+      request<{ id: number; full_name: string; version?: string }[]>(
         `/workflow/testing/${testId}/roster`,
         "GET",
         undefined,
@@ -42,6 +43,7 @@ export default function ResultsEditor({
       }>(`/results?knowledge_test_id=${testId}`, controller.signal),
     ])
       .then(([students, results]) => {
+        setVersion(students[0]?.version);
         setRows(
           students.map((student) => {
             const result = results.find((row) => row.student_id === student.id);
@@ -89,6 +91,7 @@ export default function ResultsEditor({
     try {
       await request(`/results/statement/${testId}`, "PUT", {
         complete,
+        roster_version: version,
         rows: rows.map((row) => ({
           student_id: row.student_id,
           participation_status: row.participation_status,

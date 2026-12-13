@@ -70,12 +70,10 @@ export default function SettingsPage() {
         { key: "code", label: "Код направления" },
         {
           key: "faculty_id",
-          label: "Факультет / институт",
+          label: "Факультет или кафедра",
           required: true,
           numeric: true,
-          options: units.data.filter((row) =>
-            ["FACULTY", "INSTITUTE"].includes(row.type),
-          ),
+          options: units.data.filter((row) => row.type !== "UNIVERSITY"),
         },
       ],
     },

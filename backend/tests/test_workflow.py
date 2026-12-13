@@ -1691,7 +1691,7 @@ async def test_assignment_migration_preserves_old_reports_and_results(client, wo
     assert (
         await client.post(
             f"/api/report-workflow/{report['id']}/file",
-            files={"file": ("report.docx", document.content)},
+            files={"file": ("report.docx", document.content, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
     ).status_code == 200
     session = workflow["session"]
