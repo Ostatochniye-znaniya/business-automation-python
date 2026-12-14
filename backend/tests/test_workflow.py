@@ -1047,6 +1047,12 @@ async def test_pdf_schedule_exports_only_agreed_non_cancelled_checks(
     assert "В-303" not in text
 
 
+async def test_pdf_schedule_requires_faculty_signatory(client, workflow):
+    response = await client.get("/api/exports/schedule/1.pdf", params={"department_id": 1})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Для подразделения «Факультет» не задан подписант графика"
+
+
 async def test_pdf_schedule_filters_two_faculties(client, workflow):
     session = workflow["session"]
     session.add(Department(id=3, name="Второй факультет", type=DepartmentType.FACULTY))
