@@ -15,7 +15,7 @@ from app.db.queries import execute, one, rows
 from app.ef.analytical_report import export_analytical_report
 from app.ef.catalog import calendar
 from app.ef.common import editable, latest, manager, page, record
-from app.ef.identity import MANAGER_ROLES, Actor, Session, require_role
+from app.ef.identity import DEAN_ROLES, MANAGER_ROLES, Actor, Session, require_role, role_code
 from app.ef.statements import participation_statuses, source_roster, stored_grades, verify_numbering
 from app.ef.workflow import check, checks
 from app.integrations.student_directory import fetch_roster
@@ -155,11 +155,40 @@ async def summary_pdf(pid: int, db: Session, actor: Actor):
     return download(content, f"analytical-report-{pid}.pdf")
 
 
+async def schedule_signatory(db: Session, faculty_id: int) -> str:
+    faculty = await one(db, "SELECT faculty_name FROM faculties WHERE id=:id", id=faculty_id)
+    name = faculty["faculty_name"]
+    candidates = await rows(
+        db,
+        """SELECT u.name, r.role_name, s.status_name
+           FROM users u
+           JOIN user_role ur ON ur.user_id=u.id
+           JOIN roles r ON r.id=ur.role_id
+           LEFT JOIN statuses s ON s.id=u.status_id
+           WHERE u.faculty_id=:id
+           ORDER BY u.id""",
+        id=faculty_id,
+    )
+    for candidate in candidates:
+        status = (candidate["status_name"] or "").strip().casefold()
+        full_name = (candidate["name"] or "").strip()
+        if not full_name or status not in {"", "активен", "active"}:
+            continue
+        if role_code(candidate["role_name"]) in DEAN_ROLES:
+            position = "Директор института" if re.search(r"\bинститут\b", name, re.I) else "Декан"
+            return f"{position} __________________ / {full_name}"
+    raise HTTPException(422, f"Для подразделения «{name}» не задан подписант графика")
+
+
 @router.get("/exports/schedule/{pid}.pdf")
 async def schedule(pid: int, db: Session, actor: Actor, department_id: int | None = None):
     data = []
-    for r in await checks(db, actor, pid):
-        if department_id and r["faculty_id"] != department_id:
+    records = await checks(db, actor, pid)
+    signatory = "Декан / Директор __________________"
+    if department_id is not None:
+        signatory = await schedule_signatory(db, department_id)
+    for r in records:
+        if department_id is not None and r["faculty_id"] != department_id:
             continue
         if r["scheduled_at"] and r["status"] != "CANCELLED":
             teachers = [
@@ -186,7 +215,7 @@ async def schedule(pid: int, db: Session, actor: Actor, department_id: int | Non
             schedule_pdf,
             "График проверки остаточных знаний",
             data,
-            "Декан / Директор __________________",
+            signatory,
         ),
         "schedule.pdf",
     )
