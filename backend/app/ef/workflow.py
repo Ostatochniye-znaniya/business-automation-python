@@ -16,7 +16,7 @@ router = APIRouter()
 PLANNERS = MANAGER_ROLES | {"hod", "department_responsible"}
 
 
-async def checks(db, actor, period=None, tid=None, rid=None):
+async def checks(db, actor, period=None, tid=None, rid=None, dashboard=False):
     staff(actor)
     where = ["t.discipline_id IS NOT NULL"]
     params = {}
@@ -26,11 +26,18 @@ async def checks(db, actor, period=None, tid=None, rid=None):
             params[col] = value
     if not actor.has_role(MANAGER_ROLES):
         if actor.has_role({"teacher"}):
-            where.append(
-                "EXISTS(SELECT 1 FROM testing_teacher_approval x WHERE x.testing_id=t.id AND x.teacher_id=:uid)"
-            )
-            params["uid"] = actor.id
+            if dashboard:
+                where.append("p.department_id=:dep")
+                params["dep"] = actor.department_id
+            else:
+                where.append(
+                    "EXISTS(SELECT 1 FROM testing_teacher_approval x WHERE x.testing_id=t.id AND x.teacher_id=:uid)"
+                )
+                params["uid"] = actor.id
         elif actor.has_role({"hod"}):
+            where.append("p.department_id=:dep")
+            params["dep"] = actor.department_id
+        elif actor.has_role({"department_responsible"}) and dashboard:
             where.append("p.department_id=:dep")
             params["dep"] = actor.department_id
         else:
@@ -229,10 +236,12 @@ async def admin_check(tid: int, db: Session, actor: Actor):
 
 @router.get("/dashboard")
 async def dashboard(period_id: int, db: Session, actor: Actor):
+    by_department = not actor.has_role(MANAGER_ROLES) and not actor.has_role({"rod"})
     by = defaultdict(list)
-    for r in await checks(db, actor, period_id):
+    for r in await checks(db, actor, period_id, dashboard=True):
         if r["status"] != "CANCELLED":
-            by[r["faculty_id"]].append(r)
+            key = r["chair"] if by_department else r["faculty_id"]
+            by[key].append(r)
     result = []
     for i, tests in by.items():
 
@@ -243,7 +252,7 @@ async def dashboard(period_id: int, db: Session, actor: Actor):
         result.append(
             dict(
                 id=i,
-                name=tests[0]["faculty_name"],
+                name=tests[0]["department_name"] if by_department else tests[0]["faculty_name"],
                 groups=dict(required=groups, actual=groups),
                 disciplines=dict(required=2 * groups, actual=len(tests)),
                 reports=dict(
