@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums import UserRole
 from app.core.paginated import PaginatedResponse
 from app.db.dependencies import get_db_session
 from app.modules.users import administration_service
@@ -30,10 +31,23 @@ async def current_user(actor: Actor):
 async def users(
     session: Session,
     actor: Actor,
+    search: Annotated[str | None, Query(max_length=255)] = None,
+    role: UserRole | None = None,
+    department_id: Annotated[int | None, Query(gt=0)] = None,
+    is_active: bool | None = None,
     offset: int = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
 ) -> PaginatedResponse[UserRead]:
-    return await administration_service.users(session, actor, offset, limit)
+    return await administration_service.users(
+        session,
+        actor,
+        offset,
+        limit,
+        search=search,
+        role=role,
+        department_id=department_id,
+        is_active=is_active,
+    )
 
 
 @router.post("/users", response_model=UserRead, status_code=201)
