@@ -548,7 +548,7 @@ Table(
     Column("id", mysql.INTEGER(), primary_key=True),
     Column("number", mysql.VARCHAR(50)),
     Column("name", mysql.VARCHAR(255), nullable=False),
-    Column("order_date", mysql.DATE(), nullable=False),
+    Column("order_date", mysql.DATE(), nullable=True),
     Column(
         "semester_id",
         mysql.INTEGER(),
