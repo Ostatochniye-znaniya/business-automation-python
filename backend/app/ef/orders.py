@@ -71,13 +71,15 @@ async def save(data: OrderCreate, db: Session, actor: Actor, oid: int | None = N
         await editable(db, data.period_id, planning=True)
         p = (await calendar(db))[data.period_id]
         old = await one(db, "SELECT * FROM orders WHERE id=:i FOR UPDATE", i=oid) if oid else None
-        if old and old["status"] != "draft":
-            raise HTTPException(409, "Приказ опубликован")
+        if old and old["status"] != "draft" and actor.role != "lpr":
+            raise HTTPException(403, "Изменять опубликованный приказ может только ЛПР")
         key = ""
         blob = b""
-        if not data.draft:
+        if not data.draft and (not old or old["status"] == "draft"):
             OrderService.validate_publication(data, SimpleNamespace(**p))
-            data.details["paperReportsRequired"] = str(p["paper_reports_required"]).lower()
+            data.details["paperReportsRequired"] = str(
+                data.details.get("paperReportsRequired") == "true"
+            ).lower()
             blob = await run_in_threadpool(
                 order_pdf, SimpleNamespace(**data.model_dump(mode="json"))
             )
@@ -99,9 +101,9 @@ async def save(data: OrderCreate, db: Session, actor: Actor, oid: int | None = N
             number=data.number or None,
             order_date=data.date,
             semester_id=data.period_id,
-            requires_paper_reports=p["paper_reports_required"],
-            file_key=key,
-            file_size=len(blob),
+            requires_paper_reports=data.details.get("paperReportsRequired") == "true",
+            file_key=key or (old["file_key"] if old else ""),
+            file_size=len(blob) if blob else (old["file_size"] if old else 0),
             status="draft" if data.draft else "issued",
             testing_stage_start_date=values["testing_start_date"],
             testing_stage_end_date=values["testing_end_date"],
