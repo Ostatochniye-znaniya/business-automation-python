@@ -206,7 +206,14 @@ async def admin_checks(
             and (not electronic_status or r["electronic_status"] == electronic_status)
             and search.casefold()
             in " ".join(
-                r[k] or "" for k in ("group_name", "discipline_name", "teacher_name", "room")
+                r[k] or ""
+                for k in (
+                    "group_name",
+                    "discipline_name",
+                    "teacher_name",
+                    "department_name",
+                    "room",
+                )
             ).casefold()
         ],
         offset,

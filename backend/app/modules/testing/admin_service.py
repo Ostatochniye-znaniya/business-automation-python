@@ -7,6 +7,7 @@ from app.core.enums import KnowledgeTestStatus, UserRole
 from app.core.exceptions import NotFoundError
 from app.core.paginated import PaginatedResponse
 from app.core.permissions import require_role
+from app.modules.departments.models import Department
 from app.modules.disciplines.models import Discipline
 from app.modules.groups.models import StudyGroup
 from app.modules.periods.models import TestingPeriod
@@ -67,6 +68,7 @@ class AdminCheckService:
             .select_from(KnowledgeTest)
             .join(StudyGroup, StudyGroup.id == KnowledgeTest.group_id)
             .join(Discipline, Discipline.id == KnowledgeTest.discipline_id)
+            .outerjoin(Department, Department.id == Discipline.department_id)
             .join(TestingPeriod, TestingPeriod.id == KnowledgeTest.period_id)
             .outerjoin(User, User.id == KnowledgeTest.teacher_id)
             .outerjoin(Report, Report.knowledge_test_id == KnowledgeTest.id)
@@ -123,6 +125,8 @@ class AdminCheckService:
                 or_(
                     func.lower(StudyGroup.name).contains(term, autoescape=True),
                     func.lower(Discipline.name).contains(term, autoescape=True),
+                    func.lower(User.full_name).contains(term, autoescape=True),
+                    func.lower(Department.name).contains(term, autoescape=True),
                 )
             )
         if period_id is not None:
