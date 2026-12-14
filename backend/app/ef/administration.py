@@ -40,7 +40,16 @@ async def people(db):
 
 @router.get("/users")
 @router.get("/administration/users")
-async def users(db: Session, actor: Actor, offset: int = 0, limit: int = 100):
+async def users(
+    db: Session,
+    actor: Actor,
+    offset: int = 0,
+    limit: int = 100,
+    search: str = "",
+    role: str = "",
+    department_id: int | None = None,
+    is_active: bool | None = None,
+):
     staff(actor)
     data = await people(db)
     if not actor.has_role({"admin", "lpr"}):
@@ -55,6 +64,19 @@ async def users(db: Session, actor: Actor, offset: int = 0, limit: int = 100):
             for r in data
             if r["role"] == "TEACHER" and r["is_active"]
         ]
+    term = search.casefold().strip()
+    if term:
+        data = [
+            r
+            for r in data
+            if term in f"{r.get('full_name') or ''} {r.get('email') or ''}".casefold()
+        ]
+    if role:
+        data = [r for r in data if r["role"].casefold() == role.casefold()]
+    if department_id is not None:
+        data = [r for r in data if r["department_id"] == department_id]
+    if is_active is not None:
+        data = [r for r in data if bool(r["is_active"]) is is_active]
     return page(data, offset, limit)
 
 

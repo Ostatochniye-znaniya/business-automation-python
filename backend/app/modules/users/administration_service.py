@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, time
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import UserRole
@@ -45,11 +45,30 @@ async def current_user(actor: UserRead):
     return actor
 
 
-async def users(session: AsyncSession, actor: UserRead, offset: int = 0, limit: int = 100) -> PaginatedResponse:
+async def users(
+    session: AsyncSession,
+    actor: UserRead,
+    offset: int = 0,
+    limit: int = 100,
+    *,
+    search: str | None = None,
+    role: UserRole | None = None,
+    department_id: int | None = None,
+    is_active: bool | None = None,
+) -> PaginatedResponse:
     require_role(actor, MANAGERS)
+    query = select(User)
+    if search and (term := search.strip()):
+        query = query.where(or_(User.full_name.ilike(f"%{term}%"), User.email.ilike(f"%{term}%")))
+    if role is not None:
+        query = query.where(User.role == role)
+    if department_id is not None:
+        query = query.where(User.department_id == department_id)
+    if is_active is not None:
+        query = query.where(User.is_active.is_(is_active))
     return await paginate(
         session,
-        select(User).order_by(User.full_name, User.id),
+        query.order_by(User.full_name, User.id),
         offset=offset,
         limit=limit,
     )
