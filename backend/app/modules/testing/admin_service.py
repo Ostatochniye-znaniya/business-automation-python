@@ -1,10 +1,10 @@
-from datetime import UTC
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.enums import KnowledgeTestStatus, UserRole
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.core.paginated import PaginatedResponse
 from app.core.permissions import require_role
 from app.modules.departments.models import Department
@@ -112,6 +112,10 @@ class AdminCheckService:
         *,
         search: str | None,
         period_id: int | None,
+        faculty_id: int | None = None,
+        department_id: int | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
         status: KnowledgeTestStatus | None,
         agreement_status: AgreementFilter | None = None,
         electronic_status: ElectronicReportFilter | None = None,
@@ -131,6 +135,20 @@ class AdminCheckService:
             )
         if period_id is not None:
             query = query.where(KnowledgeTest.period_id == period_id)
+        if faculty_id is not None:
+            query = query.where(
+                or_(Department.id == faculty_id, Department.parent_id == faculty_id)
+            )
+        if department_id is not None:
+            query = query.where(Discipline.department_id == department_id)
+        if date_from is not None and date_to is not None and date_from > date_to:
+            raise ValidationError("Дата начала периода не может быть позже даты окончания")
+        if date_from is not None:
+            query = query.where(KnowledgeTest.scheduled_at >= datetime.combine(date_from, time.min))
+        if date_to is not None:
+            query = query.where(
+                KnowledgeTest.scheduled_at < datetime.combine(date_to + timedelta(days=1), time.min)
+            )
         if status is not None:
             query = query.where(KnowledgeTest.status == status)
         if agreement_status == "UNSCHEDULED":

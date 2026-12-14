@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException
 
@@ -185,6 +185,10 @@ async def admin_checks(
     db: Session,
     actor: Actor,
     period_id: int | None = None,
+    faculty_id: int | None = None,
+    department_id: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     offset: int = 0,
     limit: int = 10,
     search: str = "",
@@ -193,11 +197,23 @@ async def admin_checks(
     electronic_status: str = "",
 ):
     manager(actor)
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "Дата начала периода не может быть позже даты окончания")
     return page(
         [
             r
             for r in await checks(db, actor, period_id)
-            if (not status or r["status"] == status)
+            if (faculty_id is None or r["faculty_id"] == faculty_id)
+            and (department_id is None or r["chair"] == department_id)
+            and (
+                date_from is None
+                or (r["scheduled_at"] and str(r["scheduled_at"])[:10] >= date_from.isoformat())
+            )
+            and (
+                date_to is None
+                or (r["scheduled_at"] and str(r["scheduled_at"])[:10] <= date_to.isoformat())
+            )
+            and (not status or r["status"] == status)
             and (
                 not agreement_status
                 or ("UNSCHEDULED" if not r["scheduled_at"] else r["agreement_status"])

@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
@@ -26,6 +27,10 @@ async def list_checks(
     actor: Actor,
     search: Annotated[str | None, Query(max_length=255)] = None,
     period_id: Annotated[int | None, Query(gt=0)] = None,
+    faculty_id: Annotated[int | None, Query(gt=0)] = None,
+    department_id: Annotated[int | None, Query(gt=0)] = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     status: KnowledgeTestStatus | None = None,
     agreement_status: AgreementFilter | None = None,
     electronic_status: Annotated[
@@ -41,6 +46,10 @@ async def list_checks(
         actor,
         search=search,
         period_id=period_id,
+        faculty_id=faculty_id,
+        department_id=department_id,
+        date_from=date_from,
+        date_to=date_to,
         status=status,
         agreement_status=agreement_status,
         electronic_status=electronic_status,
