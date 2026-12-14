@@ -1,65 +1,117 @@
 "use client";
-import type { Order } from "@/lib/types";
 import { useRef, useState } from "react";
+import { Eye } from "lucide-react";
+import styles from "./OrdersPage.module.css";
 import Page, { Notice } from "@/components/Page";
 import Table from "@/components/table/Table";
 import Button from "@/components/button/Button";
 import Modal from "@/components/modal/Modal";
 import { download, request } from "@/lib/api";
 import { useAction, useList, usePeriod } from "@/lib/hooks";
+import { useUser } from "@/contexts/UserContext";
 
+type Order = {
+  id?: number;
+  title: string;
+  number: string | null;
+  year: string;
+  semester: string;
+  date: string | null;
+  draft: boolean;
+  period_id: number | null;
+  details: Record<string, string>;
+};
 const blank = (): Order => ({
   title: "О проведении проверки остаточных знаний обучающихся",
   number: "",
   year: "",
   semester: "Осень",
-  date: new Date().toLocaleDateString("en-CA"),
+  date: "",
   draft: true,
   period_id: null,
   details: {},
 });
-const detailFields = [
-  [
-    "bossControl",
-    "Начальник отдела контроля образовательного процесса",
-    "text",
-  ],
-  ["bossMethod", "Начальник центра по учебно-методической работе", "text"],
-  ["preparationStartDate", "Начало подготовительного этапа", "date"],
-  ["preparationEndDate", "Окончание подготовительного этапа", "date"],
-  ["testingStartDate", "Начало тестирования", "date"],
-  ["testingEndDate", "Окончание тестирования", "date"],
-  ["resultsProcessingStartDate", "Начало обработки результатов", "date"],
-  ["checkSummaryDate", "Сводный отчёт по результатам проверки до", "date"],
-  ["surveyStartDate", "Начало анкетирования", "date"],
-  ["surveyEndDate", "Окончание анкетирования", "date"],
-  ["surveySummaryDate", "Сводный отчёт по анкетированию до", "date"],
-  ["electronicReportDeadline", "Сдача электронных отчётов до", "date"],
-  ["paperReportDeadline", "Сдача бумажных отчётов до", "date"],
+const officials = [
+  ["bossControl", "Начальник отдела контроля образовательного процесса"],
+  ["bossMethod", "Начальник центра по учебно-методической работе"],
 ];
+const publishedOrderWarning =
+  "изменения которые вы внесете в интерфейсе данного приложения не могут быть отображены в уже утвержденном документе. Хотите ли вы продолжить изменение данной записи?";
+
 export default function OrdersPage() {
   const orders = useList<Order>("/orders"),
     periods = usePeriod(),
     action = useAction();
+  const { userData } = useUser();
+  const isLpr = userData?.role === "LPR";
   const [editing, setEditing] = useState<Order | null>(null),
     [search, setSearch] = useState(""),
-    [drafts, setDrafts] = useState(false),
-    [cards, setCards] = useState(false);
+    [editingPublished, setEditingPublished] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  const locked = !!editing?.id && !editing.draft;
-  const selectedPeriod = periods.data.find(
-    (row) => row.id === editing?.period_id,
+  const isIssued = !!editing?.id && !editing.draft;
+  const locked = isIssued && !editingPublished;
+  const willSaveDraft = !editing?.number?.trim() || !editing?.date;
+  const paperSetting = editing?.details.paperReportsRequired;
+  const paper = paperSetting === "true";
+  const rows = orders.data.filter((row) =>
+    `${row.draft ? "Черновик - " : ""}${row.title} ${row.number || ""} ${row.year}`
+      .toLowerCase()
+      .includes(search.toLowerCase()),
   );
-  const paper = locked
-    ? editing?.details.paperReportsRequired === "true"
-    : selectedPeriod?.paper_reports_required;
-  const rows = orders.data.filter(
-    (row) =>
-      row.draft === drafts &&
-      `${row.title} ${row.number || ""} ${row.year}`
-        .toLowerCase()
-        .includes(search.toLowerCase()),
-  );
+
+  function detailRow(key: string, label: string, type: string) {
+    if (!editing) return null;
+    const id = `order-${key}`;
+    return (
+      <tr key={key}>
+        <th scope="row"><label htmlFor={id}>{label}</label></th>
+        <td>
+            <input
+              id={id}
+              required={!willSaveDraft}
+              type={type}
+              maxLength={type === "text" ? 200 : undefined}
+              disabled={locked}
+              value={editing.details[key] || ""}
+              onChange={(event) =>
+                setEditing({
+                  ...editing,
+                  details: { ...editing.details, [key]: event.target.value },
+                })
+              }
+            />
+        </td>
+      </tr>
+    );
+  }
+
+  function dateRangeRow(label: string, start: string, end: string) {
+    if (!editing) return null;
+    return (
+      <tr>
+        <th scope="row">{label}</th>
+        <td><div className={styles.dateRange}>
+          {[[start, "Начало"], [end, "Конец"]].map(([key, caption]) => (
+            <label key={key} htmlFor={"order-" + key}>
+              <span>{caption}</span>
+              <input id={"order-" + key} aria-label={label + ": " + caption.toLowerCase()}
+                type="date" required={!willSaveDraft} disabled={locked}
+                value={editing.details[key] || ""}
+                onChange={(event) => setEditing({ ...editing,
+                  details: { ...editing.details, [key]: event.target.value },
+                })} />
+            </label>
+          ))}
+        </div></td>
+      </tr>
+    );
+  }
+
+  function openOrder(row: Order) {
+    setEditing({ ...row, details: { ...row.details } });
+    setEditingPublished(false);
+  }
+
   function create() {
     const period = periods.selected;
     setEditing({
@@ -68,39 +120,50 @@ export default function OrdersPage() {
       year: period?.academic_year || "",
       semester: period?.semester === 2 ? "Весна" : "Осень",
     });
+    setEditingPublished(false);
   }
-  async function save(draft: boolean) {
+
+  async function save() {
     if (!editing) return;
+    const draft = !editing.number?.trim() || !editing.date;
+    if (!draft && !form.current?.reportValidity()) return;
     await request(
       `/orders${editing.id ? `/${editing.id}` : ""}`,
       editing.id ? "PUT" : "POST",
-      { ...editing, draft },
+      {
+        ...editing,
+        date: editing.date || null,
+        draft,
+        details: { ...editing.details, paperReportsRequired: String(paper) },
+      },
     );
     setEditing(null);
-    setDrafts(draft);
+    setEditingPublished(false);
     orders.reload();
+    periods.reload();
   }
+
+  function closeEditor() {
+    if (
+      locked ||
+      confirm("Закрыть форму? Несохранённые изменения будут потеряны.")
+    ) {
+      setEditing(null);
+      setEditingPublished(false);
+      }
+  }
+
   return (
-    <Page title={drafts ? "Черновики приказов" : "Приказы"}>
+    <Page title="Приказы">
       <Notice
-        text={orders.error || periods.error || action.notice}
+        text={orders.error || periods.error || (action.failed ? action.notice : "")}
         error={!!orders.error || !!periods.error || action.failed}
       />
       <div className="row-actions">
         <Button
-          title="Сформировать новый приказ"
+          title="Создать приказ"
           color="btn-blue"
           onClick={create}
-        />
-        <Button
-          title={drafts ? "Приказы" : "Черновики"}
-          color="btn-purple"
-          onClick={() => setDrafts(!drafts)}
-        />
-        <Button
-          title={cards ? "Таблица" : "Карточки"}
-          color="btn-blue"
-          onClick={() => setCards(!cards)}
         />
       </div>
       <label className="native-field">
@@ -110,43 +173,28 @@ export default function OrdersPage() {
           onChange={(event) => setSearch(event.target.value)}
         />
       </label>
-      {!rows.length && (
+      {!rows.length ? (
         <p className="notice">
           {orders.loading ? "Загрузка…" : "Приказы не найдены."}
         </p>
-      )}
-      {cards ? (
-        <div className="order-cards">
-          {rows.map((row) => (
-            <article className="notice" key={row.id}>
-              <h2>
-                № {row.number || "—"} — {row.title}
-              </h2>
-              <p>
-                {row.year}, {row.semester},{" "}
-                {new Date(row.date).toLocaleDateString("ru-RU")}
-              </p>
-              <Button
-                title="Подробнее"
-                color="btn-blue"
-                onClick={() =>
-                  setEditing({ ...row, details: { ...row.details } })
-                }
-              />
-            </article>
-          ))}
-        </div>
       ) : (
         <Table
           data={rows}
           columns={[
             { header: "№", accessor: (row) => row.number || "—" },
-            { header: "Название", accessor: "title" },
-            { header: "Учебный год", accessor: "year" },
+            {
+              header: "Название",
+              accessor: (row) =>
+                `${row.draft ? "Черновик - " : ""}${row.title}`,
+            },
+            { header: "Учебный год", accessor: (row) => row.year || "—" },
             { header: "Семестр", accessor: "semester" },
             {
               header: "Дата",
-              accessor: (row) => new Date(row.date).toLocaleDateString("ru-RU"),
+              accessor: (row) =>
+                row.date
+                  ? new Date(row.date).toLocaleDateString("ru-RU")
+                  : "—",
             },
             {
               header: "",
@@ -155,10 +203,10 @@ export default function OrdersPage() {
                   <Button
                     title="Подробнее"
                     color="btn-blue"
-                    onClick={() =>
-                      setEditing({ ...row, details: { ...row.details } })
-                    }
-                  />
+                    onClick={() => openOrder(row)}
+                  >
+                    <Eye size={18} aria-hidden="true" />
+                  </Button>
                   {!row.draft && (
                     <Button
                       title="Скачать PDF"
@@ -181,14 +229,8 @@ export default function OrdersPage() {
       )}
       <Modal
         open={!!editing}
-        title={locked ? "Приказ" : "Формирование приказа"}
-        onClose={() => {
-          if (
-            locked ||
-            confirm("Закрыть форму? Несохранённые изменения будут потеряны.")
-          )
-            setEditing(null);
-        }}
+        title={isIssued ? "Информация о приказе" : "Формирование приказа"}
+        onClose={closeEditor}
       >
         {editing && (
           <form
@@ -196,145 +238,179 @@ export default function OrdersPage() {
             className="form-grid"
             onSubmit={(event) => {
               event.preventDefault();
-              action.run(() => save(false));
+              action.run(save);
             }}
           >
-            <Notice text={action.notice} error={action.failed} />
-            <label>
-              Дата приказа
-              <input
-                type="date"
-                required
-                disabled={locked}
-                value={editing.date}
-                onChange={(event) =>
-                  setEditing({ ...editing, date: event.target.value })
-                }
-              />
-            </label>
-            <label>
-              Номер приказа
-              <input
-                required
-                maxLength={50}
-                disabled={locked}
-                value={editing.number || ""}
-                onChange={(event) =>
-                  setEditing({ ...editing, number: event.target.value })
-                }
-              />
-            </label>
-            <label>
-              Название
-              <input
-                required
-                maxLength={500}
-                disabled={locked}
-                value={editing.title}
-                onChange={(event) =>
-                  setEditing({ ...editing, title: event.target.value })
-                }
-              />
-            </label>
-            <label>
-              Проверяемый семестр
-              <select
-                required
-                disabled={locked}
-                value={editing.period_id || ""}
-                onChange={(event) => {
-                  const period = periods.data.find(
-                    (row) => row.id === Number(event.target.value),
-                  );
-                  setEditing({
-                    ...editing,
-                    period_id: period?.id || null,
-                    year: period?.academic_year || "",
-                    semester: period?.semester === 2 ? "Весна" : "Осень",
-                  });
-                }}
-              >
-                <option value="">Выберите период</option>
-                {periods.data.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Учебный год
-              <input readOnly value={editing.year} />
-            </label>
-            <label>
-              Семестр
-              <input readOnly value={editing.semester} />
-            </label>
-            <p className="notice">
-              Электронные отчёты обязательны. Бумажные отчёты:{" "}
-              {paper ? "принимаются" : "не принимаются"}. Настройка задаётся ЛПР
-              в разделе отчётов для выбранного семестра.
-            </p>
-            {detailFields
-              .filter(([key]) => key !== "paperReportDeadline" || paper)
-              .map(([key, label, type]) => (
-                <label key={key}>
-                  {label}
-                  <input
-                    required
-                    type={type}
-                    maxLength={type === "text" ? 200 : undefined}
-                    disabled={locked}
-                    value={editing.details[key] || ""}
-                    onChange={(event) =>
-                      setEditing({
-                        ...editing,
-                        details: {
+            <Notice text={action.failed ? action.notice : ""} error={action.failed} />
+            {!isIssued && (
+              <p className="notice">
+                Если не указать номер приказа или дату, запись сохранится как
+                черновик. Если указать оба значения, будет сформирован приказ.
+              </p>
+            )}
+            <p className={styles.hint}>Электронный отчёт обязателен всегда. Для бумажного отчёта отметьте флажок и укажите срок сдачи.</p>
+            <table className={styles.parameters}>
+              <thead>
+                <tr>
+                  <th scope="col">Параметр</th>
+                  <th scope="col">Значение</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><label htmlFor="order-date">Дата приказа</label></th>
+                  <td>
+                    <input
+                      id="order-date"
+                      type="date"
+                      required={!willSaveDraft}
+                      disabled={locked}
+                      value={editing.date || ""}
+                      onChange={(event) =>
+                        setEditing({ ...editing, date: event.target.value || null })
+                      }
+                    />
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><label htmlFor="order-number">Номер приказа</label></th>
+                  <td>
+                    <input
+                      id="order-number"
+                      required={!willSaveDraft}
+                      maxLength={50}
+                      disabled={locked}
+                      value={editing.number || ""}
+                      onChange={(event) =>
+                        setEditing({ ...editing, number: event.target.value })
+                      }
+                    />
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><label htmlFor="order-title">Название</label></th>
+                  <td>
+                    <input
+                      id="order-title"
+                      required
+                      maxLength={500}
+                      disabled={locked}
+                      value={editing.title}
+                      onChange={(event) =>
+                        setEditing({ ...editing, title: event.target.value })
+                      }
+                    />
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><label htmlFor="order-period">Семестр проведения проверки</label></th>
+                  <td>
+                    <select
+                      id="order-period"
+                      required={!willSaveDraft}
+                      disabled={locked}
+                      value={editing.period_id || ""}
+                      onChange={(event) => {
+                        const period = periods.data.find(
+                          (row) => row.id === Number(event.target.value),
+                        );
+                        setEditing({
+                          ...editing,
+                          period_id: period?.id || null,
+                          year: period?.academic_year || "",
+                          semester: period?.semester === 2 ? "Весна" : "Осень",
+                        });
+                      }}
+                    >
+                      <option value="">Выберите период</option>
+                      {periods.data.map((row) => (
+                        <option key={row.id} value={row.id}>
+                          {row.name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+                {dateRangeRow("Общий период мероприятий", "eventsStartDate", "eventsEndDate")}
+                {dateRangeRow("1 этап — подготовка", "preparationStartDate", "preparationEndDate")}
+                {dateRangeRow("2 этап — тестирование", "testingStartDate", "testingEndDate")}
+                {detailRow("seminarDate", "Обучающий онлайн-семинар для сотрудников", "date")}
+                {detailRow("electronicReportDeadline", "Сдача электронных отчётов до", "date")}
+                <tr>
+                  <th scope="row">
+                    <label htmlFor="order-paper">Сдавать бумажные отчёты</label>
+                  </th>
+                  <td>
+                    <div className={styles.paperOption}>
+                    <input
+                      id="order-paper"
+                      type="checkbox"
+                      checked={paper}
+                      disabled={locked}
+                      onChange={(event) => {
+                        const details: Order["details"] = {
                           ...editing.details,
-                          [key]: event.target.value,
-                        },
-                      })
+                          paperReportsRequired: String(event.target.checked),
+                        };
+                        if (!event.target.checked) delete details.paperReportDeadline;
+                        setEditing({ ...editing, details });
+                      }}
+                    />
+                    {paper && (
+                      <label className={styles.paperDeadline} htmlFor="order-paperReportDeadline">
+                        <span>Сдать до</span>
+                        <input id="order-paperReportDeadline" type="date"
+                          required={!willSaveDraft} disabled={locked}
+                          value={editing.details.paperReportDeadline || ""}
+                          onChange={(event) => setEditing({ ...editing, details: {
+                            ...editing.details, paperReportDeadline: event.target.value,
+                          } })} />
+                      </label>
+                    )}
+                    </div>
+                  </td>
+                </tr>
+                {dateRangeRow("Сводный отчёт / 3 этап — обработка результатов", "resultsProcessingStartDate", "checkSummaryDate")}
+                {officials.map(([key, label]) => detailRow(key, label, "text"))}
+              </tbody>
+            </table>
+            <div className="row-actions">
+              <button type="button" className="modal-cancel" onClick={closeEditor}>Отмена</button>
+              {locked ? (
+                <>
+                  {isLpr && (
+                    <Button
+                      title="Редактировать"
+                      color="btn-blue"
+                      onClick={() => {
+                        if (confirm(publishedOrderWarning)) {
+                          setEditingPublished(true);
+                        }
+                      }}
+                    />
+                  )}
+                  <Button
+                    title="Скачать PDF с приложениями"
+                    color="btn-green"
+                    onClick={() =>
+                      action.run(() =>
+                        download(
+                          `/orders/${editing.id}/file`,
+                          `order-${editing.number}.pdf`,
+                        ),
+                      )
                     }
                   />
-                </label>
-              ))}
-            <div className="row-actions">
-              {locked ? (
-                <Button
-                  title="Скачать PDF с приложениями"
-                  color="btn-green"
-                  onClick={() =>
-                    action.run(() =>
-                      download(
-                        `/orders/${editing.id}/file`,
-                        `order-${editing.number}.pdf`,
-                      ),
-                    )
-                  }
-                />
+                </>
               ) : (
                 <>
                   <Button
-                    title="Сохранить черновик"
+                    title={isIssued ? "Сохранить изменения" : willSaveDraft ? "Сохранить черновик" : "Сформировать приказ"}
                     color="btn-blue"
                     disabled={action.busy || !editing.title}
-                    onClick={() => action.run(() => save(true))}
+                    onClick={() => action.run(save)}
                   />
-                  <Button
-                    title="Сформировать приказ"
-                    color="btn-green"
-                    disabled={action.busy}
-                    onClick={() => {
-                      if (
-                        form.current?.reportValidity() &&
-                        confirm(
-                          "Сформировать приказ? После публикации его нельзя редактировать.",
-                        )
-                      )
-                        action.run(() => save(false));
-                    }}
-                  />
-                  {editing.id && (
+                  {editing.id && editing.draft && (
                     <Button
                       title="Удалить черновик"
                       color="btn-red"
@@ -352,6 +428,7 @@ export default function OrdersPage() {
                 </>
               )}
             </div>
+
           </form>
         )}
       </Modal>
