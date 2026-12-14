@@ -151,7 +151,13 @@ class AdminCheckService:
             query = query.where(Report.electronic_status == electronic_status)
         total = await self.session.scalar(query.with_only_columns(func.count()))
         result = await self.session.execute(
-            query.order_by(KnowledgeTest.id.desc()).offset(offset).limit(limit)
+            query.order_by(
+                KnowledgeTest.scheduled_at.is_(None).desc(),
+                KnowledgeTest.scheduled_at.asc(),
+                KnowledgeTest.id.asc(),
+            )
+            .offset(offset)
+            .limit(limit)
         )
         return PaginatedResponse(
             items=[self._read(*row) for row in result],

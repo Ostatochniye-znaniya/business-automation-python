@@ -56,7 +56,7 @@ async def checks(db, actor, period=None, tid=None, rid=None):
     LEFT JOIN users assigned_user ON assigned_user.id=a.teacher_id
     WHERE """
         + " AND ".join(where)
-        + " ORDER BY t.id,a.teacher_id",
+        + " ORDER BY (t.scheduled_date IS NULL) DESC,t.scheduled_date,t.scheduled_time,t.id,a.teacher_id",
         **params,
     )
     result = {}
