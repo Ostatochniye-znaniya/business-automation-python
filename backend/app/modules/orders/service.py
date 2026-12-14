@@ -2,6 +2,7 @@ from pydantic import ValidationError as SchemaValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.enums import UserRole
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.core.paginated import PaginatedResponse
 from app.core.permissions import MANAGERS, audit, require_role
@@ -34,15 +35,13 @@ class OrderService:
     async def save(self, data: OrderCreate, actor: UserRead, order_id: int | None = None) -> Order:
         require_role(actor, MANAGERS)
         order = await self.get_by_id(order_id) if order_id else Order()
-        if order_id and not order.draft:
-            raise ConflictError("Опубликованный приказ нельзя изменить")
+        if order_id and not order.draft and actor.role != UserRole.LPR:
+            raise ConflictError("Изменять опубликованный приказ может только ЛПР")
         period = (
             await PeriodService(self.session).get_by_id(data.period_id) if data.period_id else None
         )
         if not data.draft:
             self.validate_publication(data, period)
-            # Freeze the policy used in the issued document, even if the period changes later.
-            data.details["paperReportsRequired"] = str(period.paper_reports_required).lower()
         for key, value in data.model_dump(mode="json").items():
             setattr(order, key, value)
         self.session.add(order)
@@ -66,7 +65,10 @@ class OrderService:
             raise ValidationError(
                 f"Заполните корректно обязательные поля приказа: {names}"
             ) from error
-        if period.paper_reports_required and fields.paperReportDeadline is None:
+        if (
+            data.details.get("paperReportsRequired") == "true"
+            and fields.paperReportDeadline is None
+        ):
             raise ValidationError("Укажите срок сдачи бумажных отчётов")
         if not (
             data.date

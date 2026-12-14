@@ -1,7 +1,7 @@
-from datetime import date
+from datetime import date as Date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class OrderCreate(BaseModel):
@@ -9,10 +9,15 @@ class OrderCreate(BaseModel):
     number: str | None = Field(default=None, max_length=50)
     year: str = Field(pattern=r"^\d{4}(/\d{4})?$")
     semester: Literal["Весна", "Осень"]
-    date: date
+    date: Date | None = None
     draft: bool = True
     period_id: int | None = Field(default=None, gt=0)
     details: dict[str, str] = Field(default_factory=dict, max_length=30)
+
+    @model_validator(mode="after")
+    def infer_draft(self):
+        self.draft = not (self.number and self.number.strip() and self.date)
+        return self
 
 
 class OrderRead(OrderCreate):
@@ -26,14 +31,14 @@ class OrderPublication(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     bossControl: str = Field(min_length=1, max_length=200)
     bossMethod: str = Field(min_length=1, max_length=200)
-    checkSummaryDate: date
-    surveySummaryDate: date
-    electronicReportDeadline: date
-    paperReportDeadline: date | None = None
-    testingStartDate: date
-    testingEndDate: date
-    surveyStartDate: date
-    surveyEndDate: date
-    preparationStartDate: date
-    preparationEndDate: date
-    resultsProcessingStartDate: date
+    checkSummaryDate: Date
+    surveySummaryDate: Date
+    electronicReportDeadline: Date
+    paperReportDeadline: Date | None = None
+    testingStartDate: Date
+    testingEndDate: Date
+    surveyStartDate: Date
+    surveyEndDate: Date
+    preparationStartDate: Date
+    preparationEndDate: Date
+    resultsProcessingStartDate: Date
