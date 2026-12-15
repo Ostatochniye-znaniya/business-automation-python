@@ -2,7 +2,7 @@ from collections import defaultdict
 
 from fastapi import APIRouter
 
-from app.modules.testing.service import checks
+from app.modules.testing.service import dashboard_checks
 from app.modules.users.identity import Actor, Session
 
 router = APIRouter()
@@ -10,10 +10,14 @@ router = APIRouter()
 
 @router.get("/dashboard")
 async def dashboard(period_id: int, db: Session, actor: Actor):
+    records, by_department = await dashboard_checks(db, actor, period_id)
+    unit_key, label = (
+        ("department_id", "department_name") if by_department else ("faculty_id", "faculty_name")
+    )
     by = defaultdict(list)
-    for r in await checks(db, actor, period_id):
+    for r in records:
         if r["status"] != "CANCELLED":
-            by[r["faculty_id"]].append(r)
+            by[r[unit_key]].append(r)
     result = []
     for i, tests in by.items():
 
@@ -24,7 +28,7 @@ async def dashboard(period_id: int, db: Session, actor: Actor):
         result.append(
             dict(
                 id=i,
-                name=tests[0]["faculty_name"],
+                name=tests[0][label],
                 groups=dict(required=groups, actual=groups),
                 disciplines=dict(required=2 * groups, actual=len(tests)),
                 reports=dict(

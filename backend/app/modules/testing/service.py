@@ -8,7 +8,7 @@ from app.modules.departments.units import department_id as parse_department_id
 from app.modules.departments.units import department_key
 from app.modules.periods.service import calendar
 from app.modules.results.assessment import assessment_type
-from app.modules.users.identity import MANAGER_ROLES, require_role
+from app.modules.users.identity import DEAN_ROLES, MANAGER_ROLES, require_role
 
 PLANNERS = MANAGER_ROLES | {"hod", "department_responsible"}
 
@@ -62,6 +62,32 @@ async def checks(
         else:
             where.append("f.id=:fac")
             params["fac"] = actor.faculty_id
+    return await _load_checks(db, where, params)
+
+
+async def dashboard_checks(db, actor, period_id):
+    # Statistics follow the widest organizational role, independent of teacher assignments.
+    staff(actor)
+    where = ["t.discipline_id IS NOT NULL", "t.semester_id=:period"]
+    params = {"period": period_id}
+    by_department = False
+    if not actor.has_role(MANAGER_ROLES):
+        if actor.has_role(DEAN_ROLES):
+            if actor.faculty_id is None:
+                raise HTTPException(403, "Не определён факультет пользователя")
+            where.append("f.id=:faculty")
+            params["faculty"] = actor.faculty_id
+        else:
+            if actor.department_id is None:
+                raise HTTPException(403, "Не определена кафедра пользователя")
+            where.append("dep.id=:department")
+            params["department"] = actor.department_id
+            by_department = True
+
+    return await _load_checks(db, where, params), by_department
+
+
+async def _load_checks(db, where, params):
     periods = await calendar(db)
     extra = await latest(db, "py.report")
     data = await rows(

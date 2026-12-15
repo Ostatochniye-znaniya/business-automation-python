@@ -35,6 +35,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const links =
     userData?.role === "TEACHER"
       ? [
+          { label: "Статистика", href: "/teacher/statistics", icon: PieChart },
           {
             label: "Согласование дат",
             href: "/teacher/dates",
@@ -44,6 +45,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         ]
       : userData?.role === "DEPARTMENT_HEAD"
         ? [
+            { label: "Статистика", href: "/dof/statistics", icon: PieChart },
             {
               label: "Рассмотрение документов",
               href: "/dof/documents",
@@ -57,6 +59,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           ]
         : userData?.role === "DEPARTMENT_RESPONSIBLE"
           ? [
+              { label: "Статистика", href: "/hod/statistics", icon: PieChart },
               {
                 label: "Составление графика",
                 href: "/rod/schedule",
