@@ -3,37 +3,45 @@
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
+from app.api.common import manager, record
 from app.db.queries import one, rows
 from app.db.tables import metadata
-from app.ef.catalog import CHAIR
-from app.ef.common import manager, record
-from app.ef.identity import Actor, Session
+from app.modules.departments.models import Department, Faculty
 from app.modules.departments.schemas import DepartmentCreate
+from app.modules.departments.units import department_id, department_key
+from app.modules.disciplines.models import Discipline
 from app.modules.disciplines.schemas import DisciplineCreate
+from app.modules.groups.models import StudyGroup, StudyProgram
 from app.modules.groups.schemas import GroupSave, StudyProgramCreate
+from app.modules.students.models import Student
 from app.modules.students.schemas import StudentCreate
+from app.modules.users.identity import Actor, Session
+from app.modules.users.models import User
 
 router = APIRouter()
 
 
-async def store(db, actor, table, uid, **fields):
+async def store(db, actor, model, uid, **fields):
     manager(actor)
-    t = metadata.tables[table]
-    if uid:
-        if not await db.scalar(select(t.c.id).where(t.c.id == uid).with_for_update()):
-            raise HTTPException(404, "Запись не найдена")
-        await db.execute(t.update().where(t.c.id == uid).values(**fields))
+    if uid is None:
+        entity = model(**fields)
+        db.add(entity)
     else:
-        uid = (await db.execute(t.insert().values(**fields))).lastrowid
-    await record(db, actor, "directory.save", table, uid)
-    return uid
+        entity = await db.get(model, uid, with_for_update=True)
+        if entity is None:
+            raise HTTPException(404, "Запись не найдена")
+        for field, value in fields.items():
+            setattr(entity, field, value)
+    await db.flush()
+    await record(db, actor, "directory.save", model.__table__.name, entity.id)
+    return entity.id
 
 
 async def chair(db, unit):
     if not unit:
         return None
-    if unit > CHAIR:
-        return unit - CHAIR
+    if department_id(unit) is not None:
+        return department_id(unit)
     matches = await rows(
         db, "SELECT id FROM departments WHERE faculty_id=:i ORDER BY id LIMIT 2", i=unit
     )
@@ -46,21 +54,23 @@ async def chair(db, unit):
 @router.put("/department-management/{uid}")
 async def unit(data: DepartmentCreate, db: Session, actor: Actor, uid: int | None = None):
     manager(actor)
-    if uid and (uid > CHAIR) != (data.type == "DEPARTMENT"):
+    if uid and (department_id(uid) is not None) != (data.type == "DEPARTMENT"):
         raise HTTPException(409, "Нельзя менять уровень подразделения")
     if data.type == "DEPARTMENT":
-        if not data.parent_id or data.parent_id > CHAIR:
+        if not data.parent_id or department_id(data.parent_id) is not None:
             raise HTTPException(422, "Выберите факультет")
-        uid = CHAIR + await store(
-            db,
-            actor,
-            "departments",
-            uid - CHAIR if uid else None,
-            name=data.name,
-            faculty_id=data.parent_id,
+        uid = department_key(
+            await store(
+                db,
+                actor,
+                Department,
+                department_id(uid),
+                name=data.name,
+                faculty_id=data.parent_id,
+            )
         )
     else:
-        uid = await store(db, actor, "faculties", uid, faculty_name=data.name)
+        uid = await store(db, actor, Faculty, uid, faculty_name=data.name)
     await record(
         db,
         actor,
@@ -85,11 +95,11 @@ async def program(data: StudyProgramCreate, db: Session, actor: Actor, uid: int 
             i=uid,
         )
         if old["faculty_id"] == unit:
-            unit = CHAIR + old["department_id"]
+            unit = department_key(old["department_id"])
     uid = await store(
         db,
         actor,
-        "study_programs",
+        StudyProgram,
         uid,
         name=data.name,
         cypher_of_the_direction=data.code,
@@ -108,7 +118,7 @@ async def group(data: GroupSave, db: Session, actor: Actor, uid: int | None = No
     uid = await store(
         db,
         actor,
-        "study_groups",
+        StudyGroup,
         uid,
         group_number=data.name,
         study_program_id=data.study_program_id,
@@ -136,7 +146,7 @@ async def discipline(data: DisciplineCreate, db: Session, actor: Actor, uid: int
     uid = await store(
         db,
         actor,
-        "disciplines",
+        Discipline,
         uid,
         name=data.name,
         department_id=await chair(db, data.department_id),
@@ -162,8 +172,8 @@ async def student(data: StudentCreate, db: Session, actor: Actor, uid: int | Non
             i=s["group_id"],
         ):
             raise HTTPException(409, "В группе уже есть результаты")
-    user = await store(db, actor, "users", user, name=data.full_name, external_id=data.external_id)
-    uid = await store(db, actor, "students", uid, user_id=user, group_id=data.group_id)
+    user = await store(db, actor, User, user, name=data.full_name, external_id=data.external_id)
+    uid = await store(db, actor, Student, uid, user_id=user, group_id=data.group_id)
     await db.commit()
     return dict(id=uid, **data.model_dump())
 
@@ -186,8 +196,8 @@ async def remove(db, actor, name, uid):
 
 @router.delete("/department-management/{uid}", status_code=204)
 async def delete_unit(uid: int, db: Session, actor: Actor):
-    if uid > CHAIR:
-        await remove(db, actor, "departments", uid - CHAIR)
+    if department_id(uid) is not None:
+        await remove(db, actor, "departments", department_id(uid))
     else:
         await remove(db, actor, "faculties", uid)
 

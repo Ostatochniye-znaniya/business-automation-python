@@ -3,7 +3,7 @@ import json
 from fastapi import HTTPException
 
 from app.db.queries import audit, ensure_open, one, rows
-from app.ef.identity import MANAGER_ROLES, require_role
+from app.modules.users.identity import MANAGER_ROLES, require_role
 
 
 def staff(actor):
@@ -55,7 +55,7 @@ async def editable(db, sid, *, planning=False):
     await ensure_open(db, sid)
     if not planning:
         from app.core.time import moscow_today
-        from app.ef.catalog import calendar
+        from app.modules.periods.service import calendar
 
         s = (await calendar(db))[sid]
         if s["status"] != "OPEN" or not str(s["start_date"]) <= str(moscow_today()) <= str(

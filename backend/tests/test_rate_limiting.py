@@ -4,7 +4,6 @@ import pytest
 
 from app.core.exceptions import TooManyRequestsError
 from app.core.rate_limiter import RateLimitRule, login_limiter
-from app.modules.users.models import User
 
 
 async def test_too_many_requests_error_maps_to_429(client, application):
@@ -21,53 +20,47 @@ async def test_too_many_requests_error_maps_to_429(client, application):
 
 async def test_rate_limiter_blocks_after_max_attempts(client, db_session, monkeypatch):
     """After N failed logins the same IP receives 429 Too Many Requests."""
-    # Create a valid user so the test can distinguish "user not found" from rate limit
-    db_session.add(User(id=100, full_name="Rate Limit Test", is_active=True))
-    await db_session.commit()
-
-    monkeypatch.setattr("app.modules.users.auth_service.FAILURE_DELAY_SECONDS", 0)
     # Override limit to a tiny value for the test
     monkeypatch.setattr(login_limiter, "rule", RateLimitRule(max_attempts=3, window_seconds=60))
     # Ensure a clean slate for the testserver IP
-    await login_limiter.clear_key("testserver")
+    await login_limiter.clear_key("127.0.0.1")
 
-    # 3 failed attempts — each returns 403
+    # 3 failed attempts — each returns 401
     for _ in range(3):
-        response = await client.post("/api/auth/dev-login", json={"user_id": 999})
-        assert response.status_code == 403, f"Expected 403, got {response.status_code}: {response.text}"
+        response = await client.post("/api/auth/dev-login", json={"user_id": 2147483647})
+        assert response.status_code == 401, (
+            f"Expected 401, got {response.status_code}: {response.text}"
+        )
 
     # 4th attempt exceeds the limit → 429
-    response = await client.post("/api/auth/dev-login", json={"user_id": 999})
+    response = await client.post("/api/auth/dev-login", json={"user_id": 2147483647})
     assert response.status_code == 429, f"Expected 429, got {response.status_code}: {response.text}"
     assert "Слишком много попыток" in response.json()["detail"]
 
     # Clean up
-    await login_limiter.clear_key("testserver")
+    await login_limiter.clear_key("127.0.0.1")
 
 
 async def test_successful_login_resets_rate_limit_counter(client, db_session, monkeypatch):
     """A successful login should clear the rate-limit bucket for that IP."""
-    db_session.add(User(id=101, full_name="Successful User", is_active=True))
-    await db_session.commit()
-
-    monkeypatch.setattr("app.modules.users.auth_service.FAILURE_DELAY_SECONDS", 0)
+    demo = (await client.get("/api/auth/dev-users")).json()[0]
     monkeypatch.setattr(login_limiter, "rule", RateLimitRule(max_attempts=2, window_seconds=60))
-    await login_limiter.clear_key("testserver")
+    await login_limiter.clear_key("127.0.0.1")
     await login_limiter.clear_key("127.0.0.1")
 
     # One failed attempt
-    response = await client.post("/api/auth/dev-login", json={"user_id": 999})
-    assert response.status_code == 403
+    response = await client.post("/api/auth/dev-login", json={"user_id": 2147483647})
+    assert response.status_code == 401
 
-    # Successful login (user_id=101 exists) — resets the counter
-    response = await client.post("/api/auth/dev-login", json={"user_id": 101})
+    # Successful login (demo account) — resets the counter
+    response = await client.post("/api/auth/dev-login", json={"user_id": demo["id"]})
     assert response.status_code == 200, response.text
 
     # Now fail again — should still work because counter was reset
-    response = await client.post("/api/auth/dev-login", json={"user_id": 999})
-    assert response.status_code == 403
+    response = await client.post("/api/auth/dev-login", json={"user_id": 2147483647})
+    assert response.status_code == 401
 
-    await login_limiter.clear_key("testserver")
+    await login_limiter.clear_key("127.0.0.1")
     await login_limiter.clear_key("127.0.0.1")
 
 
