@@ -17,6 +17,12 @@ class OrderCreate(BaseModel):
     @model_validator(mode="after")
     def infer_draft(self):
         self.draft = not (self.number and self.number.strip() and self.date)
+        if "eventsStartDate" in self.details:
+            self.details["surveyStartDate"] = self.details["eventsStartDate"]
+        if "eventsEndDate" in self.details:
+            self.details["surveyEndDate"] = self.details["eventsEndDate"]
+        if "checkSummaryDate" in self.details:
+            self.details["surveySummaryDate"] = self.details["checkSummaryDate"]
         return self
 
 
