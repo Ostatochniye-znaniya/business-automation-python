@@ -1,65 +1,69 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Query
 
-from app.core.enums import KnowledgeTestStatus
-from app.core.paginated import PaginatedResponse
-from app.db.dependencies import get_db_session
-from app.modules.testing.admin_service import AdminCheckService
-from app.modules.testing.schemas import (
-    AdminCheckRead,
-    AgreementFilter,
-    ElectronicReportFilter,
-)
-from app.modules.users.dependencies import get_current_user
-from app.modules.users.schemas import UserRead
+from app.api.common import manager, page
+from app.modules.testing.service import check, checks
+from app.modules.users.identity import Actor, Session
 
-router = APIRouter(prefix="/administration/checks", tags=["administration"])
-Session = Annotated[AsyncSession, Depends(get_db_session)]
-Actor = Annotated[UserRead, Depends(get_current_user)]
+router = APIRouter()
 
 
-@router.get("")
-async def list_checks(
-    session: Session,
+@router.get("/administration/checks")
+async def admin_checks(
+    db: Session,
     actor: Actor,
-    search: Annotated[str | None, Query(max_length=255)] = None,
-    period_id: Annotated[int | None, Query(gt=0)] = None,
+    period_id: int | None = None,
     faculty_id: Annotated[int | None, Query(gt=0)] = None,
     department_id: Annotated[int | None, Query(gt=0)] = None,
     date_from: date | None = None,
     date_to: date | None = None,
-    status: KnowledgeTestStatus | None = None,
-    agreement_status: AgreementFilter | None = None,
-    electronic_status: Annotated[
-        ElectronicReportFilter | None,
-        Query(
-            description="MISSING включает проверки без отправленного отчёта, в том числе черновики."
-        ),
-    ] = None,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> PaginatedResponse[AdminCheckRead]:
-    return await AdminCheckService(session).list_checks(
-        actor,
-        search=search,
-        period_id=period_id,
-        faculty_id=faculty_id,
-        department_id=department_id,
-        date_from=date_from,
-        date_to=date_to,
-        status=status,
-        agreement_status=agreement_status,
-        electronic_status=electronic_status,
-        offset=offset,
-        limit=limit,
+    offset: int = 0,
+    limit: int = 10,
+    search: str = "",
+    status: str = "",
+    agreement_status: str = "",
+    electronic_status: str = "",
+):
+    manager(actor)
+    return page(
+        [
+            r
+            for r in await checks(
+                db,
+                actor,
+                period_id,
+                faculty_id=faculty_id,
+                department_id=department_id,
+                date_from=date_from,
+                date_to=date_to,
+            )
+            if (not status or r["status"] == status)
+            and (
+                not agreement_status
+                or ("UNSCHEDULED" if not r["scheduled_at"] else r["agreement_status"])
+                == agreement_status
+            )
+            and (not electronic_status or r["electronic_status"] == electronic_status)
+            and search.casefold()
+            in " ".join(
+                r[k] or ""
+                for k in (
+                    "group_name",
+                    "discipline_name",
+                    "teacher_name",
+                    "department_name",
+                    "room",
+                )
+            ).casefold()
+        ],
+        offset,
+        limit,
     )
 
 
-@router.get("/{check_id}")
-async def check_details(
-    check_id: Annotated[int, Path(gt=0)], session: Session, actor: Actor
-) -> AdminCheckRead:
-    return await AdminCheckService(session).get_check(actor, check_id)
+@router.get("/administration/checks/{tid}")
+async def admin_check(tid: int, db: Session, actor: Actor):
+    manager(actor)
+    return await check(db, actor, tid=tid)

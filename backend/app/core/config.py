@@ -14,8 +14,6 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     API_PREFIX: str = "/api"
     DATABASE_URL: str = "mysql+asyncmy://knowledge:knowledge@localhost:3306/knowledge_app"
-    DEV_USER_ID: int | None = Field(default=None, gt=0)
-    DATABASE_LAYOUT: str = "python"
     AUTH_BASE: str = ""
     SERVICE_NAME: str = ""
     SHARED_SESSION_SECRET: SecretStr | None = None
@@ -67,28 +65,20 @@ class Settings(BaseSettings):
             raise ValueError("DEBUG must be disabled in production")
         if self.DEMO_DATA and self.APP_ENV not in {"development", "test"}:
             raise ValueError("DEMO_DATA is only supported in development and test environments")
-        if self.DEV_USER_ID is not None and self.APP_ENV not in {"development", "test"}:
-            raise ValueError("DEV_USER_ID is only supported in development and test environments")
-        if self.DATABASE_LAYOUT not in {"python", "ef"}:
-            raise ValueError("Unknown database layout")
-        if (
-            self.DATABASE_LAYOUT == "ef"
-            and self.DEMO_DATA
-            and make_url(self.DATABASE_URL).host not in {"db", "localhost", "127.0.0.1"}
-        ):
+        if self.DEMO_DATA and make_url(self.DATABASE_URL).host not in {
+            "db",
+            "localhost",
+            "127.0.0.1",
+        }:
             raise ValueError("Demo fixtures require the standalone database")
-        if self.DATABASE_LAYOUT == "ef" and self.APP_ENV == "production":
+        if self.APP_ENV == "production":
             if (
                 not self.AUTH_BASE.startswith("https://")
                 or not self.SERVICE_NAME
                 or not (self.SHARED_AUTH_PROFILE_URL or self.AUTH_INTROSPECTION_URL)
             ):
                 raise ValueError("Configure SSO for production")
-        if (
-            self.APP_ENV == "production"
-            and self.DATABASE_LAYOUT == "ef"
-            or self.SHARED_STUDENT_DIRECTORY_URL
-        ) and (
+        if (self.APP_ENV == "production" or self.SHARED_STUDENT_DIRECTORY_URL) and (
             self.SHARED_SESSION_SECRET is None
             or len(self.SHARED_SESSION_SECRET.get_secret_value()) < 32
         ):

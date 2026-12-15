@@ -10,7 +10,7 @@ import Pagination from "@/components/pagination/Pagination";
 import Table from "@/components/table/Table";
 import { request } from "@/lib/api";
 import { useList } from "@/lib/hooks";
-import { Period, periodStatuses, statuses } from "@/lib/types";
+import { Department, Period, periodStatuses, statuses } from "@/lib/types";
 import styles from "./AdminChecksPage.module.css";
 
 type ChecksPage = { items: AdminCheck[]; total: number };
@@ -31,15 +31,25 @@ const electronicStatuses: Record<string, string> = {
   APPROVED: "Принят",
   REJECTED: "Возвращён",
 };
-const filterNames = ["search", "period_id", "status", "agreement_status", "electronic_status"];
+const idFilters = ["period_id", "faculty_id", "department_id"];
+const dateFilters = ["date_from", "date_to"];
+const filterNames = [
+  "search", ...idFilters, ...dateFilters, "status", "agreement_status", "electronic_status",
+];
 
 function readFilters(params: URLSearchParams) {
   const filters = new URLSearchParams();
   const search = params.get("search")?.trim().slice(0, 255);
-  const period = params.get("period_id") || "";
   if (search) filters.set("search", search);
-  if (/^[1-9]\d*$/.test(period) && Number.isSafeInteger(Number(period))) {
-    filters.set("period_id", period);
+  for (const key of idFilters) {
+    const value = params.get(key);
+    if (value && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))) {
+      filters.set(key, value);
+    }
+  }
+  for (const key of dateFilters) {
+    const value = params.get(key);
+    if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) filters.set(key, value);
   }
   for (const [key, values] of [
     ["status", checkStatuses],
@@ -132,6 +142,7 @@ function CheckDetails({ id, onClose }: { id: number; onClose: () => void }) {
 
 function ChecksContent() {
   const periods = useList<Period>("/periods");
+  const units = useList<Department>("/departments");
   const searchParams = useSearchParams();
   const filters = readFilters(new URLSearchParams(searchParams.toString())).toString();
   const formRef = useRef<HTMLFormElement>(null);
@@ -139,6 +150,10 @@ function ChecksContent() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const searchTimer = useRef<number | undefined>(undefined);
   const params = new URLSearchParams(filters);
+  const faculty = params.get("faculty_id");
+  const departments = units.data.filter((unit) =>
+    unit.type === "DEPARTMENT" && (!faculty || String(unit.parent_id) === faculty)
+  );
   params.set("offset", String((page - 1) * pageSize));
   params.set("limit", String(pageSize));
   const response = useCheckRequest<ChecksPage>(`/administration/checks?${params}`);
@@ -160,11 +175,12 @@ function ChecksContent() {
   }, [filters]);
 
   useEffect(() => {
-    const field = formRef.current?.elements.namedItem("period_id");
-    if (field instanceof HTMLSelectElement) {
-      field.value = new URLSearchParams(filters).get("period_id") || "";
+    const saved = new URLSearchParams(filters);
+    for (const key of idFilters) {
+      const field = formRef.current?.elements.namedItem(key);
+      if (field instanceof HTMLSelectElement) field.value = saved.get(key) || "";
     }
-  }, [filters, periods.data]);
+  }, [filters, periods.data, units.data]);
 
   function updateAddress(nextFilters: URLSearchParams) {
     const url = new URL(window.location.href);
@@ -191,7 +207,11 @@ function ChecksContent() {
         onChange={(event) => {
           window.clearTimeout(searchTimer.current);
           const form = event.currentTarget;
-          if (event.target instanceof HTMLInputElement) {
+          if (event.target instanceof HTMLSelectElement && event.target.name === "faculty_id") {
+            const chair = form.elements.namedItem("department_id");
+            if (chair instanceof HTMLSelectElement) chair.value = "";
+          }
+          if (event.target instanceof HTMLInputElement && event.target.type === "search") {
             searchTimer.current = window.setTimeout(() => applyFilters(form), searchDelayMs);
           } else {
             applyFilters(form);
@@ -224,6 +244,32 @@ function ChecksContent() {
           </select>
         </label>
         <label>
+          Факультет / институт
+          <select name="faculty_id" disabled={units.loading || !!units.error}>
+            <option value="">Все факультеты</option>
+            {units.data.filter((unit) => unit.type !== "DEPARTMENT").map((unit) => (
+              <option key={unit.id} value={unit.id}>{unit.name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Кафедра
+          <select name="department_id" disabled={units.loading || !!units.error}>
+            <option value="">Все кафедры</option>
+            {departments.map((unit) => (
+              <option key={unit.id} value={unit.id}>{unit.name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Дата проверки с
+          <input type="date" name="date_from" max={params.get("date_to") || undefined} />
+        </label>
+        <label>
+          Дата проверки по
+          <input type="date" name="date_to" min={params.get("date_from") || undefined} />
+        </label>
+        <label>
           Статус проверки
           <select name="status">
             <option value="">Все статусы</option>
@@ -254,7 +300,7 @@ function ChecksContent() {
         </label>
         <button type="reset" className={`btn ${styles.reset}`}>Сбросить</button>
       </form>
-      <Notice text={periods.error} error />
+      <Notice text={periods.error || units.error} error />
       <Notice text={error} error />
       {!response && <Notice text="Загружаем проверки…" />}
       {result && (

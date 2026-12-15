@@ -40,14 +40,22 @@ jobs:
       - name: Run ruff
         run: ruff check backend
 
-      - name: Run pytest
-        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-liberation && pytest backend/tests/ -v
-
-      - name: Check migrations and workflow on MySQL
+      - name: Check KnowledgeApp workflow on disposable MySQL
         working-directory: backend
         env:
+          APP_ENV: test
           DATABASE_URL: mysql+asyncmy://verification:verification_only@127.0.0.1:3306/knowledge_verification
-        run: alembic upgrade head && alembic check && TEST_DATABASE_URL="$DATABASE_URL" pytest tests/test_workflow.py -v
+          DEMO_DATA: "true"
+        run: |
+          sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-liberation
+          python -m app.db.bootstrap
+          API_PREFIX=/py/api uvicorn app.main:app --host 127.0.0.1 --port 46119 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:46119/health
+          python ../scripts/check_standalone.py http://127.0.0.1:46119/py/api
+          ALLOW_FIXTURE_WRITES=yes python ../scripts/check_ef_workflow.py
+          TEST_DATABASE_URL="$DATABASE_URL" pytest tests/ -v
 
       - uses: actions/setup-node@v4
         with:
