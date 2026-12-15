@@ -66,20 +66,20 @@ export default function OrdersPage() {
       <tr key={key}>
         <th scope="row"><label htmlFor={id}>{label}</label></th>
         <td>
-            <input
-              id={id}
-              required={!willSaveDraft}
-              type={type}
-              maxLength={type === "text" ? 200 : undefined}
-              disabled={locked}
-              value={editing.details[key] || ""}
-              onChange={(event) =>
-                setEditing({
-                  ...editing,
-                  details: { ...editing.details, [key]: event.target.value },
-                })
-              }
-            />
+          <input
+            id={id}
+            required={!willSaveDraft}
+            type={type}
+            maxLength={type === "text" ? 200 : undefined}
+            disabled={locked}
+            value={editing.details[key] || ""}
+            onChange={(event) =>
+              setEditing({
+                ...editing,
+                details: { ...editing.details, [key]: event.target.value },
+              })
+            }
+          />
         </td>
       </tr>
     );
@@ -331,7 +331,11 @@ export default function OrdersPage() {
                     </select>
                   </td>
                 </tr>
-                {dateRangeRow("Общий период мероприятий", "eventsStartDate", "eventsEndDate")}
+                {dateRangeRow(
+                  "Общий период мероприятий",
+                  "eventsStartDate",
+                  "eventsEndDate",
+                )}
                 {dateRangeRow("1 этап — подготовка", "preparationStartDate", "preparationEndDate")}
                 {dateRangeRow("2 этап — тестирование", "testingStartDate", "testingEndDate")}
                 {detailRow("seminarDate", "Обучающий онлайн-семинар для сотрудников", "date")}
@@ -370,7 +374,11 @@ export default function OrdersPage() {
                     </div>
                   </td>
                 </tr>
-                {dateRangeRow("Сводный отчёт / 3 этап — обработка результатов", "resultsProcessingStartDate", "checkSummaryDate")}
+                {dateRangeRow(
+                  "Сводный отчёт / 3 этап — обработка результатов",
+                  "resultsProcessingStartDate",
+                  "checkSummaryDate",
+                )}
                 {officials.map(([key, label]) => detailRow(key, label, "text"))}
               </tbody>
             </table>
