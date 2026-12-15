@@ -4,10 +4,10 @@ from collections import defaultdict
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
+from app.api.common import manager
 from app.core.enums import ParticipationStatus
 from app.db.queries import rows
-from app.ef.catalog import calendar
-from app.ef.common import manager
+from app.modules.periods.service import calendar
 from app.modules.reports.analysis_data import (
     Analysis,
     ReportCheck,

@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.exceptions import ValidationError
 from app.db.queries import audit, execute, lock_plan, rows
-from app.ef.identity import ADMIN_ROLES, MANAGER_ROLES, Actor, Session, require_role
+from app.modules.users.identity import ADMIN_ROLES, MANAGER_ROLES, Actor, Session, require_role
 
 router = APIRouter(prefix="/administration/imports", tags=["imports"])
 

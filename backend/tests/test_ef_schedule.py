@@ -7,7 +7,7 @@ from pypdf import PdfReader
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.db.queries import execute
-from app.ef import documents
+from app.modules.reports import router as documents
 
 
 @pytest.fixture

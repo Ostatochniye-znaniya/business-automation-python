@@ -7,12 +7,15 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import cast, select
+from sqlalchemy.dialects.mysql import BINARY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.dependencies import get_db_session
 from app.integrations.identity_provider import fetch_identity
+from app.modules.departments.models import Faculty
+from app.modules.users.models import Role, Status, User, UserRole
 
 Session = Annotated[AsyncSession, Depends(get_db_session)]
 COOKIE = "py_session"
@@ -105,28 +108,34 @@ def session_user_id(cookie: str | None) -> int | None:
 async def find_user(
     session: AsyncSession, *, user_id: int | None = None, external_id=None
 ) -> CurrentUser:
-    rows = (
-        (
-            await session.execute(
-                text("""
-                SELECT u.id, u.external_id, u.name AS full_name, u.email, u.faculty_id,
-                       f.faculty_name AS faculty, u.department_id, u.status_id,
-                       st.status_name AS status, r.role_name
-                FROM users u
-                LEFT JOIN statuses st ON st.id = u.status_id
-                LEFT JOIN faculties f ON f.id = u.faculty_id
-                LEFT JOIN user_role ur ON ur.user_id = u.id
-                LEFT JOIN roles r ON r.id = ur.role_id
-                WHERE (:user_id IS NOT NULL AND u.id = :user_id)
-                   OR (:external_id IS NOT NULL AND CAST(u.external_id AS BINARY) = CAST(:external_id AS BINARY))
-                ORDER BY ur.id
-            """),
-                {"user_id": user_id, "external_id": external_id},
-            )
+    if user_id is not None:
+        match = User.id == user_id
+    elif external_id is not None:
+        match = cast(User.external_id, BINARY) == str(external_id).encode("utf-8")
+    else:
+        raise HTTPException(401, "Пользователь не найден")
+    query = (
+        select(
+            User.id,
+            User.external_id,
+            User.name.label("full_name"),
+            User.email,
+            User.faculty_id,
+            Faculty.faculty_name.label("faculty"),
+            User.department_id,
+            User.status_id,
+            Status.status_name.label("status"),
+            Role.role_name,
         )
-        .mappings()
-        .all()
+        .select_from(User)
+        .outerjoin(Status, Status.id == User.status_id)
+        .outerjoin(Faculty, Faculty.id == User.faculty_id)
+        .outerjoin(UserRole, UserRole.user_id == User.id)
+        .outerjoin(Role, Role.id == UserRole.role_id)
+        .where(match)
+        .order_by(UserRole.id)
     )
+    rows = (await session.execute(query)).mappings().all()
     if not rows or len({row["id"] for row in rows}) != 1:
         raise HTTPException(status_code=401, detail="Пользователь не найден")
     data = dict(rows[0])

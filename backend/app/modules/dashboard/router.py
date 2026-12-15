@@ -1,22 +1,39 @@
-from typing import Annotated
+from collections import defaultdict
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter
 
-from app.db.dependencies import get_db_session
-from app.modules.dashboard.schemas import DashboardRead
-from app.modules.dashboard.service import DashboardService
+from app.modules.testing.service import checks
+from app.modules.users.identity import Actor, Session
 
-router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+router = APIRouter()
 
 
-def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> DashboardService:
-    return DashboardService(session)
+@router.get("/dashboard")
+async def dashboard(period_id: int, db: Session, actor: Actor):
+    by = defaultdict(list)
+    for r in await checks(db, actor, period_id):
+        if r["status"] != "CANCELLED":
+            by[r["faculty_id"]].append(r)
+    result = []
+    for i, tests in by.items():
 
+        def count(key, value):
+            return sum(r[key] == value for r in tests)
 
-@router.get("", response_model=DashboardRead)
-async def dashboard(
-    period_id: Annotated[int, Query(gt=0)],
-    service: Annotated[DashboardService, Depends(get_service)],
-) -> DashboardRead:
-    return await service.get_dashboard(period_id)
+        groups = len({r["group_id"] for r in tests})
+        result.append(
+            dict(
+                id=i,
+                name=tests[0]["faculty_name"],
+                groups=dict(required=groups, actual=groups),
+                disciplines=dict(required=2 * groups, actual=len(tests)),
+                reports=dict(
+                    electronic_submitted=count("electronic_status", "APPROVED"),
+                    electronic_with_issues=count("electronic_status", "REJECTED"),
+                    paper_submitted=count("paper_status", "APPROVED"),
+                    paper_with_issues=count("paper_status", "REJECTED"),
+                ),
+                all_submitted=count("final_status", "COMPLETE") == len(tests),
+            )
+        )
+    return dict(departments=result)

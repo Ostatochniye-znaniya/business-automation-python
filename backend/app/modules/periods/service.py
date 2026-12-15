@@ -1,134 +1,47 @@
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import date
 
-from app.core.enums import TestingPeriodStatus
-from app.core.exceptions import ConflictError, NotFoundError
-from app.core.paginated import PaginatedResponse
-from app.core.time import moscow_today
-from app.modules.groups.models import GroupPeriod
-from app.modules.groups.recommendation_models import GroupRecommendation
-from app.modules.orders.models import Order
-from app.modules.periods.models import TestingPeriod
-from app.modules.periods.schemas import TestingPeriodCreate
-from app.modules.reports.models import FacultySchedule
-from app.modules.testing.models import GroupParticipation, KnowledgeTest
+from app.api.common import latest
+from app.db.queries import academic_year, rows, semester_label, semester_position
 
 
-class PeriodService:
-    """Use cases for testing periods. The write path owns its transaction."""
-
-    def __init__(self, session: AsyncSession):
-        self.session = session
-
-    async def get_by_id(self, period_id: int) -> TestingPeriod:
-        period = await self.session.get(TestingPeriod, period_id)
-        if period is None:
-            raise NotFoundError("TestingPeriod not found")
-        return period
-
-    async def require_editable(self, period_id: int) -> TestingPeriod:
-        period = await self.session.get(TestingPeriod, period_id, with_for_update=True)
-        if period is None:
-            raise NotFoundError("Период не найден")
-        if (
-            period.status != TestingPeriodStatus.OPEN
-            or not period.start_date <= moscow_today() <= period.end_date
-        ):
-            raise ConflictError("Редактирование периода закрыто: обратитесь к ЛПР")
-        return period
-
-    async def list_periods(self, offset: int = 0, limit: int = 100) -> PaginatedResponse:
-        from app.core.paginated import paginate
-
-        return await paginate(
-            self.session,
-            select(TestingPeriod).order_by(
-                TestingPeriod.start_date.desc(), TestingPeriod.id.desc()
-            ),
-            offset=offset,
-            limit=limit,
+async def calendar(db):
+    policies = await latest(db, "py.period")
+    result = {}
+    for s in await rows(
+        db,
+        """SELECT s.*,EXISTS(SELECT 1 FROM audit_logs WHERE action='semester.close' AND entity_type='semester' AND entity_id=CAST(s.id AS CHAR)) closed,
+        (SELECT requires_paper_reports FROM orders WHERE semester_id=s.id AND status='issued' ORDER BY id DESC LIMIT 1) paper
+        FROM semesters s ORDER BY semester_year DESC,semester_part DESC""",
+    ):
+        y, p, i = s["semester_year"], s["semester_part"], s["id"]
+        pos = y * 2 + p - 1
+        item = dict(
+            id=i,
+            name=semester_label(y, p),
+            academic_year=academic_year(y, p),
+            semester=3 - p,
+            start_date=date(y, 2, 1) if p == 1 else date(y, 9, 1),
+            end_date=date(y, 8, 31) if p == 1 else date(y + 1, 1, 31),
+            status="OPEN"
+            if pos == semester_position()
+            else "DRAFT"
+            if pos > semester_position()
+            else "CLOSED",
+            paper_reports_required=False,
         )
-
-    async def create_period(self, data: TestingPeriodCreate, actor) -> TestingPeriod:
-        from app.core.permissions import MANAGERS, require_role
-
-        require_role(actor, MANAGERS)
-        period = TestingPeriod(**data.model_dump())
-        self.session.add(period)
-        await self.session.commit()
-        await self.session.refresh(period)
-        return period
-
-    async def update(self, period_id, data, actor):
-        from app.core.permissions import MANAGERS, audit, require_role
-
-        require_role(actor, MANAGERS)
-        period = await self.get_by_id(period_id)
-        for key, value in data.model_dump(exclude_unset=True).items():
-            setattr(period, key, value)
-        from app.modules.reports.service import ReportService
-
-        await ReportService(self.session).refresh_period_completion(period)
-        audit(self.session, actor, "period.update", period_id)
-        await self.session.commit()
-        return period
-
-    async def delete(self, period_id: int, actor) -> None:
-        from app.core.permissions import MANAGERS, audit, require_role
-
-        require_role(actor, MANAGERS)
-        period = await self.session.get(TestingPeriod, period_id, with_for_update=True)
-        if period is None:
-            raise NotFoundError("Период не найден")
-
-        links = (
-            (KnowledgeTest, "тестирования"),
-            (GroupParticipation, "участие групп"),
-            (GroupPeriod, "группы периода"),
-            (GroupRecommendation, "рекомендации групп"),
-            (Order, "приказы"),
-            (FacultySchedule, "графики ПОЗ"),
-        )
-        for model, label in links:
-            linked = await self.session.scalar(
-                select(model).where(model.period_id == period_id).limit(1)
-            )
-            if linked is not None:
-                raise ConflictError(f"Нельзя удалить период: есть связанные {label}")
-
-        await self.session.delete(period)
-        audit(self.session, actor, "period.delete", period_id)
-        try:
-            await self.session.commit()
-        except IntegrityError as error:
-            await self.session.rollback()
-            raise ConflictError("Нельзя удалить период: есть связанные данные") from error
-
-    async def close(self, period_id: int, actor) -> TestingPeriod:
-        from app.core.permissions import MANAGERS, audit, require_role
-
-        require_role(actor, MANAGERS)
-        period = await self.session.get(TestingPeriod, period_id, with_for_update=True)
-        if period is None:
-            raise NotFoundError("Период не найден")
-        if period.status == TestingPeriodStatus.CLOSED:
-            raise ConflictError("Семестр уже закрыт")
-        period.status = TestingPeriodStatus.CLOSED
-        audit(self.session, actor, "period.close", period_id)
-        await self.session.commit()
-        return period
-
-    async def set_report_policy(self, period_id: int, required: bool, actor) -> TestingPeriod:
-        from app.core.permissions import MANAGERS, audit, require_role
-        from app.modules.reports.service import ReportService
-
-        require_role(actor, MANAGERS)
-        period = await self.session.get(TestingPeriod, period_id, with_for_update=True)
-        if period is None:
-            raise NotFoundError("Период не найден")
-        period.paper_reports_required = required
-        await ReportService(self.session).refresh_period_completion(period)
-        audit(self.session, actor, "period.report_policy", period_id)
-        await self.session.commit()
-        return period
+        # These UI preferences have no column on a KnowledgeApp semester.
+        # Never let an earlier snapshot overwrite the semester identity or year.
+        preferences = policies.get(i, {})
+        for key in ("name", "start_date", "end_date", "status", "paper_reports_required"):
+            if key in preferences:
+                item[key] = preferences[key]
+        # Audit snapshots use JSON dates while defaults already use date objects.
+        for field in ("start_date", "end_date"):
+            if isinstance(item[field], str):
+                item[field] = date.fromisoformat(item[field])
+        if s["paper"] is not None:
+            item["paper_reports_required"] = bool(s["paper"])
+        if s["closed"]:
+            item["status"] = "CLOSED"
+        result[i] = item
+    return result

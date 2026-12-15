@@ -6,16 +6,16 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.ef import catalog, identity
-from app.ef.auth import public_user
 from app.integrations import student_directory
+from app.modules.periods import service as catalog
 from app.modules.reports import storage
+from app.modules.users import identity
+from app.modules.users.auth_router import public_user
 
 
 def production(**env):
     params = dict(
         APP_ENV="production",
-        DATABASE_LAYOUT="ef",
         DEMO_DATA=False,
         SHARED_SESSION_SECRET="x" * 32,
         AUTH_BASE="https://login.example.org",
@@ -76,9 +76,11 @@ async def test_calendar_normalizes_dates_from_saved_period_settings(monkeypatch)
     monkeypatch.setattr(
         catalog,
         "rows",
-        AsyncMock(return_value=[
-            {"id": 9, "semester_year": 2026, "semester_part": 2, "closed": 0, "paper": None}
-        ]),
+        AsyncMock(
+            return_value=[
+                {"id": 9, "semester_year": 2026, "semester_part": 2, "closed": 0, "paper": None}
+            ]
+        ),
     )
     snapshots = AsyncMock(return_value={})
     monkeypatch.setattr(catalog, "latest", snapshots)

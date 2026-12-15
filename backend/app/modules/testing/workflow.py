@@ -1,381 +1,209 @@
-from datetime import UTC
+from datetime import timedelta
 
-from sqlalchemy import and_, inspect, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, HTTPException
 
-from app.core.enums import KnowledgeTestStatus, UserRole
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from app.core.paginated import PaginatedResponse
-from app.core.permissions import MANAGERS, PLANNERS, audit, require_department, require_role
-from app.core.time import MOSCOW, utc_naive
-from app.modules.disciplines.models import Discipline
-from app.modules.groups.models import StudyGroup, StudyProgram
-from app.modules.groups.recommendation_models import GroupRecommendation
-from app.modules.periods.service import PeriodService
-from app.modules.students.models import Student
-from app.modules.testing.models import GroupParticipation, KnowledgeTest, TestAssignment
-from app.modules.testing.schemas import (
-    AgreementSave,
-    AssignmentSave,
-    AssignmentsSave,
-    ParticipationRead,
-    ParticipationSave,
-)
-from app.modules.users.models import User
-from app.modules.users.schemas import UserRead
+from app.api.common import editable, page, record
+from app.core.time import MOSCOW
+from app.db.queries import execute, one, rows
+from app.modules.departments.units import department_id as chair_id
+from app.modules.groups.service import group_rows
+from app.modules.testing.schemas import AgreementSave, AssignmentsSave, ParticipationSave
+from app.modules.testing.service import PLANNERS, check, checks, scope
+from app.modules.users.identity import MANAGER_ROLES, Actor, Session, require_role
+
+router = APIRouter()
 
 
-class TestingWorkflow:
-    def __init__(self, session: AsyncSession):
-        self.session = session
+@router.get("/workflow/testing")
+@router.get("/testing")
+async def testing(
+    db: Session, actor: Actor, period_id: int | None = None, offset: int = 0, limit: int = 100
+):
+    return page(await checks(db, actor, period_id), offset, limit)
 
-    async def list_tests(
-        self, period_id: int, actor: UserRead, offset: int = 0, limit: int = 100
-    ) -> PaginatedResponse:
-        from app.core.paginated import paginate
-        from app.modules.departments.service import DepartmentService
 
-        require_role(actor, PLANNERS | {UserRole.TEACHER, UserRole.DEPARTMENT_HEAD})
-        query = select(KnowledgeTest).where(KnowledgeTest.period_id == period_id)
-        if actor.role == UserRole.TEACHER:
-            query = query.where(self.teacher_scope(actor.id))
-        elif actor.role not in MANAGERS:
-            ids = await DepartmentService(self.session).subtree_ids(actor.department_id)
-            group_scope = StudyGroup.department_id.in_(ids) | (
-                StudyGroup.department_id.is_(None) & StudyProgram.faculty_id.in_(ids)
-            )
-            query = (
-                query.join(StudyGroup, StudyGroup.id == KnowledgeTest.group_id)
-                .join(Discipline, Discipline.id == KnowledgeTest.discipline_id)
-                .outerjoin(StudyProgram, StudyProgram.id == StudyGroup.study_program_id)
-                .where(
-                    group_scope
-                    if actor.role == UserRole.DEPARTMENT_HEAD
-                    else group_scope | Discipline.department_id.in_(ids)
-                )
-            )
-        return await paginate(
-            self.session,
-            query.order_by(KnowledgeTest.id),
-            offset=offset,
-            limit=limit,
-        )
+@router.get("/reports/overview")
+async def overview(
+    db: Session,
+    actor: Actor,
+    period_id: int | None = None,
+    offset: int = 0,
+    limit: int = 100,
+    faculty_id: int | None = None,
+    department_id: int | None = None,
+    discipline_id: int | None = None,
+    electronic_status: str | None = None,
+    paper_status: str | None = None,
+):
+    filters = dict(
+        faculty_id=faculty_id,
+        department_id=department_id,
+        discipline_id=discipline_id,
+        electronic_status=electronic_status,
+        paper_status=paper_status,
+    )
+    return page(
+        [
+            r
+            for r in await checks(db, actor, period_id)
+            if r["status"] != "CANCELLED"
+            and all(v is None or r[k] == v for k, v in filters.items())
+        ],
+        offset,
+        limit,
+    )
 
-    async def get_test(
-        self, test_id: int, actor: UserRead, *, write: bool = False
-    ) -> KnowledgeTest:
-        require_role(actor, PLANNERS | {UserRole.TEACHER, UserRole.DEPARTMENT_HEAD})
-        test = await self.session.get(KnowledgeTest, test_id, with_for_update=write)
-        if test is None:
-            raise NotFoundError("Проверка не найдена")
-        if write or "assignments" in inspect(test).unloaded:
-            await self.session.refresh(test, ["assignments"])
-        if actor.role == UserRole.TEACHER:
-            if not any(a.teacher_id == actor.id for a in test.assignments) and (
-                test.assignments or test.teacher_id != actor.id
-            ):
-                raise ForbiddenError("Проверка закреплена за другим преподавателем")
-        else:
-            group = await self.session.get(StudyGroup, test.group_id)
-            discipline = await self.session.get(Discipline, test.discipline_id)
-            if actor.role not in MANAGERS:
-                if actor.role == UserRole.DEPARTMENT_HEAD:
-                    from app.modules.departments.service import DepartmentService
-                    from app.modules.groups.service import GroupService
 
-                    ids = await DepartmentService(self.session).subtree_ids(actor.department_id)
-                    if not await GroupService(self.session).belongs_to_departments(group.id, ids):
-                        raise ForbiddenError("Данные относятся к другому факультету")
-                else:
-                    try:
-                        await require_department(self.session, actor, group.department_id)
-                    except ForbiddenError:
-                        await require_department(self.session, actor, discipline.department_id)
-        if write:
-            await PeriodService(self.session).require_editable(test.period_id)
-        return test
+@router.get("/workflow/eligible-groups")
+async def eligible(period_id: int, db: Session, actor: Actor, offset: int = 0, limit: int = 100):
+    require_role(actor, PLANNERS)
+    groups = await group_rows(db)
+    return page(
+        [
+            g
+            for g in groups
+            if actor.has_role(MANAGER_ROLES)
+            or actor.has_role({"hod"})
+            and actor.department_id
+            and chair_id(g["department_id"]) == actor.department_id
+            or actor.has_role({"department_responsible"})
+            and actor.faculty_id
+            and g["faculty_id"] == actor.faculty_id
+        ],
+        offset,
+        limit,
+    )
 
-    async def get_participation(
-        self, group_id: int, period_id: int, actor: UserRead
-    ) -> ParticipationRead:
-        require_role(actor, PLANNERS)
-        group = await self.session.get(StudyGroup, group_id)
-        if group is None:
-            raise NotFoundError("Группа не найдена")
-        await require_department(self.session, actor, group.department_id)
-        await PeriodService(self.session).get_by_id(period_id)
-        query = (
-            select(GroupParticipation.participates, GroupParticipation.reason, KnowledgeTest.discipline_id)
-            .outerjoin(
-                KnowledgeTest,
-                and_(
-                    GroupParticipation.participates.is_(True),
-                    KnowledgeTest.group_id == GroupParticipation.group_id,
-                    KnowledgeTest.period_id == GroupParticipation.period_id,
-                    KnowledgeTest.status != KnowledgeTestStatus.CANCELLED,
-                ),
-            )
-            .where(GroupParticipation.group_id == group_id, GroupParticipation.period_id == period_id)
-        )
-        rows = (await self.session.execute(query)).all()
-        decision = ParticipationRead(group_id=group_id, period_id=period_id, participates=None)
-        if rows:
-            decision.participates = rows[0].participates
-            if decision.participates:
-                decision.discipline_ids = sorted({
-                    row.discipline_id for row in rows if row.discipline_id is not None
-                })
-            else:
-                decision.reason = rows[0].reason
-        return decision
 
-    async def select_group(self, data: ParticipationSave, actor: UserRead) -> GroupParticipation:
-        require_role(actor, PLANNERS)
-        await PeriodService(self.session).require_editable(data.period_id)
-        group = await self.session.get(StudyGroup, data.group_id, with_for_update=True)
-        if group is None:
-            raise NotFoundError("Группа не найдена")
-        await require_department(self.session, actor, group.department_id)
-        recommendation = await self.session.scalar(
-            select(GroupRecommendation).where(
-                GroupRecommendation.group_id == data.group_id,
-                GroupRecommendation.period_id == data.period_id,
-                GroupRecommendation.recommended.is_(True),
-            )
-        )
-        if recommendation is None:
-            raise ValidationError("Группа отсутствует в рекомендованном списке периода")
-        disciplines = list(
-            (
-                await self.session.scalars(
-                    select(Discipline).where(Discipline.id.in_(data.discipline_ids))
-                )
-            ).all()
-        )
-        if len(disciplines) != len(data.discipline_ids):
-            raise NotFoundError("Дисциплина не найдена")
-        existing = list(
-            (
-                await self.session.scalars(
-                    select(KnowledgeTest)
-                    .where(
-                        KnowledgeTest.group_id == data.group_id,
-                        KnowledgeTest.period_id == data.period_id,
-                        KnowledgeTest.status != KnowledgeTestStatus.CANCELLED,
-                    )
-                    .with_for_update()
-                )
-            ).all()
-        )
-        wanted = set(data.discipline_ids)
-        for test in existing:
-            if test.discipline_id not in wanted:
-                if test.status != KnowledgeTestStatus.PLANNED:
-                    raise ConflictError("Начавшуюся проверку нельзя исключить из плана")
-                test.status = KnowledgeTestStatus.CANCELLED
-        current = {test.discipline_id for test in existing}
-        for discipline_id in wanted - current:
-            self.session.add(
-                KnowledgeTest(
-                    group_id=data.group_id, period_id=data.period_id, discipline_id=discipline_id
-                )
-            )
-        membership = await self.session.scalar(
-            select(GroupParticipation).where(
-                GroupParticipation.group_id == data.group_id,
-                GroupParticipation.period_id == data.period_id,
-            )
-        )
-        if membership is None:
-            membership = GroupParticipation(group_id=data.group_id, period_id=data.period_id)
-            self.session.add(membership)
-        membership.participates = data.participates
-        membership.reason = data.reason
-        audit(self.session, actor, "testing.select_group", group.id)
-        await self.session.commit()
-        return membership
-
-    async def assign(self, test_id: int, data: AssignmentSave, actor: UserRead) -> KnowledgeTest:
-        require_role(actor, PLANNERS)
-        test = await self.get_test(test_id, actor, write=True)
-        if test.status != KnowledgeTestStatus.PLANNED:
-            raise ConflictError("Расписание начавшейся или отменённой проверки изменять нельзя")
-        discipline = await self.session.get(Discipline, test.discipline_id)
-        await require_department(self.session, actor, discipline.department_id)
-        eligible = await self.eligible_teachers(test_id, actor)
-        if data.teacher_id not in {teacher.id for teacher in eligible}:
-            raise ValidationError("Преподаватель не может проводить эту дисциплину")
-        teacher = await self.session.get(User, data.teacher_id)
-        period = await PeriodService(self.session).get_by_id(test.period_id)
-        scheduled = utc_naive(data.scheduled_at)
-        if (
-            not period.start_date
-            <= scheduled.replace(tzinfo=UTC).astimezone(MOSCOW).date()
-            <= period.end_date
+@router.put("/workflow/participation")
+async def participation(data: ParticipationSave, db: Session, actor: Actor):
+    await editable(db, data.period_id)
+    g = await one(
+        db,
+        """SELECT p.id program,p.department_id chair,d.faculty_id FROM study_groups g JOIN study_programs p ON p.id=g.study_program_id JOIN departments d ON d.id=p.department_id WHERE g.id=:id FOR UPDATE OF g""",
+        id=data.group_id,
+    )
+    scope(actor, g)
+    key = dict(g=data.group_id, s=data.period_id)
+    existing = await rows(
+        db, "SELECT * FROM testing WHERE group_id=:g AND semester_id=:s FOR UPDATE", **key
+    )
+    for t in existing:
+        if t["discipline_id"] not in data.discipline_ids and (
+            t["report_id"] or t["scheduled_date"] or t["status"] in {"Completed", "InProgress"}
         ):
-            raise ValidationError("Дата проверки должна находиться внутри периода")
-        await self.check_collision(test, teacher.id, scheduled)
-        if len(test.assignments) > 1:
-            raise ConflictError("Для нескольких преподавателей используйте список назначений")
-        if test.assignments and test.assignments[0].teacher_id != teacher.id:
-            test.assignments.clear()
-            await self.session.flush()
-        if not test.assignments:
-            test.assignments.append(TestAssignment(teacher_id=teacher.id))
-        assignment = test.assignments[0]
-        assignment.start_date = assignment.end_date = (
-            scheduled.replace(tzinfo=UTC).astimezone(MOSCOW).date()
+            raise HTTPException(409, "Нельзя заменить проверку с назначениями или отчётом")
+    await execute(
+        db,
+        """INSERT INTO group_participation_decisions(study_program_id,semester_id,recommended_group_id,selected_group_id,reason,decided_by_user_id,decided_at,course)
+        VALUES(:p,:s,:g,:selected,:reason,:u,UTC_TIMESTAMP(6),NULL)""",
+        **key,
+        p=g["program"],
+        selected=data.group_id if data.participates else None,
+        reason=data.reason,
+        u=actor.id,
+    )
+    for t in existing:
+        if t["discipline_id"] not in data.discipline_ids:
+            await execute(db, "DELETE FROM testing WHERE id=:i", i=t["id"])
+    for d in set(data.discipline_ids) - {t["discipline_id"] for t in existing}:
+        await execute(
+            db,
+            "INSERT INTO testing(group_id,semester_id,discipline_id,status) VALUES(:g,:s,:d,'Planned')",
+            **key,
+            d=d,
         )
-        assignment.scheduled_at = scheduled
-        assignment.agreement_status = "PROPOSED"
-        assignment.agreement_comment = None
-        test.teacher_id = teacher.id
-        test.scheduled_at = scheduled
-        test.room = data.room
-        test.agreement_status = "PROPOSED"
-        test.agreement_comment = None
-        audit(self.session, actor, "testing.assign", test.id)
-        await self.session.commit()
-        return test
+    await record(db, actor, "group.participation", "group", data.group_id, data.model_dump())
+    await db.commit()
+    return data
 
-    @staticmethod
-    def teacher_scope(teacher_id):
-        return KnowledgeTest.assignments.any(TestAssignment.teacher_id == teacher_id) | (
-            ~KnowledgeTest.assignments.any() & (KnowledgeTest.teacher_id == teacher_id)
+
+async def mutable(db, actor, tid):
+    r = await check(db, actor, tid=tid)
+    await editable(db, r["period_id"])
+    await one(db, "SELECT id FROM testing WHERE id=:i FOR UPDATE", i=tid)
+    if r["status"] in {"CANCELLED", "COMPLETED"} or r["has_file"]:
+        raise HTTPException(409, "Изменение проверки недоступно")
+    return r
+
+
+@router.put("/workflow/testing/{tid}/assignments")
+async def assign(tid: int, data: AssignmentsSave, db: Session, actor: Actor):
+    r = await mutable(db, actor, tid)
+    scope(actor, r)
+    from app.modules.users.administration import people
+
+    if not set(data.teacher_ids) <= {
+        u["id"] for u in await people(db) if u["role"] == "TEACHER" and u["is_active"]
+    }:
+        raise HTTPException(422, "Проверьте преподавателей")
+    await execute(db, "DELETE FROM testing_teacher_approval WHERE testing_id=:i", i=tid)
+    for uid in data.teacher_ids:
+        await execute(
+            db,
+            "INSERT INTO testing_teacher_approval(testing_id,teacher_id,status) VALUES(:i,:u,'pending')",
+            i=tid,
+            u=uid,
         )
+    await execute(
+        db,
+        "UPDATE testing SET scheduled_date=NULL,scheduled_time=NULL,scheduled_pair=NULL,room=:r,selection_period_start=:a,selection_period_end=:b,is_in_person=1 WHERE id=:i",
+        i=tid,
+        r=data.room,
+        a=data.start_date,
+        b=data.end_date,
+    )
+    if r["report_id"]:
+        await execute(
+            db,
+            "UPDATE reports SET teacher_id=:u WHERE id=:r",
+            u=data.teacher_ids[0],
+            r=r["report_id"],
+        )
+    await record(db, actor, "testing.assign", "testing", tid, data.model_dump())
+    await db.commit()
+    return await check(db, actor, tid=tid)
 
-    async def eligible_teachers(self, test_id, actor):
-        test = await self.get_test(test_id, actor)
-        discipline = await self.session.get(Discipline, test.discipline_id)
-        query = select(User).where(User.is_active.is_(True), User.role == UserRole.TEACHER)
-        if discipline.department_id is not None:
-            query = query.where(User.department_id == discipline.department_id)
-        return list((await self.session.scalars(query.order_by(User.full_name, User.id))).all())
 
-    async def check_collision(self, test, teacher_id, scheduled):
-        # Lock the teacher as well as the test to serialize competing reservations.
-        await self.session.get(User, teacher_id, with_for_update=True)
-        collision = await self.session.scalar(
-            select(KnowledgeTest.id).where(
-                KnowledgeTest.id != test.id,
-                KnowledgeTest.status != KnowledgeTestStatus.CANCELLED,
-                KnowledgeTest.assignments.any(
-                    (TestAssignment.scheduled_at == scheduled)
-                    & (
-                        (TestAssignment.teacher_id == teacher_id)
-                        | (KnowledgeTest.group_id == test.group_id)
-                    )
-                )
-                | (
-                    ~KnowledgeTest.assignments.any()
-                    & (KnowledgeTest.scheduled_at == scheduled)
-                    & (
-                        (KnowledgeTest.teacher_id == teacher_id)
-                        | (KnowledgeTest.group_id == test.group_id)
-                    )
-                ),
+@router.put("/workflow/testing/{tid}/agreement")
+async def agree(tid: int, data: AgreementSave, db: Session, actor: Actor):
+    require_role(actor, {"teacher"})
+    r = await mutable(db, actor, tid)
+    previous = r["scheduled_at"] + timedelta(hours=3) if r["scheduled_at"] else None
+    dt = data.scheduled_at or previous
+    if dt and dt.tzinfo:
+        dt = dt.astimezone(MOSCOW).replace(tzinfo=None)
+    if data.approved and (
+        not dt
+        or r["start_date"]
+        and dt.date() < r["start_date"]
+        or r["end_date"]
+        and dt.date() > r["end_date"]
+    ):
+        raise HTTPException(422, "Выберите время в назначенном интервале")
+    if not data.approved and not data.comment:
+        raise HTTPException(422, "Укажите причину отказа")
+    if data.approved:
+        if dt != previous:
+            await execute(
+                db,
+                "UPDATE testing_teacher_approval SET status='pending',responded_at=NULL WHERE testing_id=:i",
+                i=tid,
             )
+        await execute(
+            db,
+            "UPDATE testing SET scheduled_date=:dt,scheduled_time=TIME(:dt) WHERE id=:i",
+            i=tid,
+            dt=dt,
         )
-        if collision:
-            raise ConflictError("У группы или преподавателя уже есть проверка в это время")
-
-    async def save_assignments(self, test_id, data: AssignmentsSave, actor):
-        require_role(actor, PLANNERS)
-        test = await self.get_test(test_id, actor, write=True)
-        if test.status != KnowledgeTestStatus.PLANNED:
-            raise ConflictError("Назначения начавшейся или отменённой проверки изменять нельзя")
-        discipline = await self.session.get(Discipline, test.discipline_id)
-        await require_department(self.session, actor, discipline.department_id)
-        eligible = {teacher.id for teacher in await self.eligible_teachers(test_id, actor)}
-        if not set(data.teacher_ids) <= eligible:
-            raise ValidationError("Преподаватель не может проводить эту дисциплину")
-        period = await PeriodService(self.session).get_by_id(test.period_id)
-        if not period.start_date <= data.start_date <= data.end_date <= period.end_date:
-            raise ValidationError("Интервал проверки должен находиться внутри периода")
-        existing = {a.teacher_id: a for a in test.assignments}
-        assignments = []
-        for teacher_id in data.teacher_ids:
-            item = existing.get(teacher_id) or TestAssignment(teacher_id=teacher_id)
-            if (item.start_date, item.end_date, test.room) != (
-                data.start_date,
-                data.end_date,
-                data.room,
-            ):
-                item.scheduled_at = None
-                item.agreement_status = "PROPOSED"
-                item.agreement_comment = None
-            item.start_date, item.end_date = data.start_date, data.end_date
-            assignments.append(item)
-        test.assignments = assignments
-        test.room = data.room
-        self.sync_assignment_summary(test)
-        audit(self.session, actor, "testing.assign", test.id)
-        await self.session.commit()
-        return test
-
-    @staticmethod
-    def sync_assignment_summary(test):
-        # Compatibility fields for existing clients and historical document templates.
-        test.teacher_id = test.assignments[0].teacher_id if test.assignments else None
-        dates = [a.scheduled_at for a in test.assignments if a.scheduled_at]
-        test.scheduled_at = min(dates) if dates else None
-        statuses = {a.agreement_status for a in test.assignments}
-        test.agreement_status = (
-            "AGREED"
-            if statuses == {"AGREED"}
-            else "REJECTED"
-            if "REJECTED" in statuses
-            else "PROPOSED"
-        )
-        test.agreement_comment = (
-            test.assignments[0].agreement_comment if len(test.assignments) == 1 else None
-        )
-
-    async def agree(self, test_id: int, data: AgreementSave, actor: UserRead) -> KnowledgeTest:
-        require_role(actor, {UserRole.TEACHER})
-        test = await self.get_test(test_id, actor, write=True)
-        if test.status != KnowledgeTestStatus.PLANNED:
-            raise ConflictError("Согласование доступно только для запланированной проверки")
-        if not data.approved and not (data.comment or "").strip():
-            raise ValidationError("Укажите причину отклонения времени")
-        if not test.assignments:
-            test.assignments = [
-                TestAssignment(
-                    teacher_id=actor.id,
-                    scheduled_at=test.scheduled_at,
-                    agreement_status=test.agreement_status,
-                )
-            ]
-        item = next(a for a in test.assignments if a.teacher_id == actor.id)
-        if data.approved:
-            scheduled = utc_naive(data.scheduled_at) if data.scheduled_at else item.scheduled_at
-            if scheduled is None:
-                raise ValidationError("Выберите дату проверки")
-            day = scheduled.replace(tzinfo=UTC).astimezone(MOSCOW).date()
-            if item.start_date and not item.start_date <= day <= item.end_date:
-                raise ValidationError("Дата должна находиться внутри назначенного интервала")
-            period = await PeriodService(self.session).get_by_id(test.period_id)
-            if not period.start_date <= day <= period.end_date:
-                raise ValidationError("Дата проверки должна находиться внутри периода")
-            await self.check_collision(test, actor.id, scheduled)
-            item.scheduled_at = scheduled
-        else:
-            item.scheduled_at = None
-        item.agreement_status = "AGREED" if data.approved else "REJECTED"
-        item.agreement_comment = data.comment
-        self.sync_assignment_summary(test)
-        audit(self.session, actor, "testing.agree", test.id)
-        await self.session.commit()
-        return test
-
-    async def roster(self, test_id: int, actor: UserRead) -> list[Student]:
-        test = await self.get_test(test_id, actor)
-        return list(
-            (
-                await self.session.scalars(
-                    select(Student)
-                    .where(Student.group_id == test.group_id)
-                    .order_by(Student.full_name)
-                )
-            ).all()
-        )
+    await execute(
+        db,
+        "UPDATE testing_teacher_approval SET status=:a,comment=:c,responded_at=UTC_TIMESTAMP(6) WHERE testing_id=:t AND teacher_id=:u",
+        t=tid,
+        u=actor.id,
+        c=data.comment,
+        a="approved" if data.approved else "rejected",
+    )
+    await record(db, actor, "testing.agreement", "testing", tid, data.model_dump())
+    await db.commit()
+    return await check(db, actor, tid=tid)

@@ -1,23 +1,18 @@
 from datetime import date as Date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class OrderFields(BaseModel):
-    title: str = Field(min_length=1, max_length=500)
+class OrderCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=255)
     number: str | None = Field(default=None, max_length=50)
     year: str = Field(pattern=r"^\d{4}(/\d{4})?$")
     semester: Literal["Весна", "Осень"]
     date: Date | None = None
     draft: bool = False
     period_id: int | None = Field(default=None, gt=0)
-    details: dict[str, str] = Field(default_factory=dict)
-
-
-class OrderCreate(OrderFields):
-    model_config = ConfigDict(str_strip_whitespace=True)
-    title: str = Field(min_length=1, max_length=255)
     details: dict[str, str] = Field(default_factory=dict, max_length=30)
 
     @model_validator(mode="after")
@@ -36,22 +31,7 @@ class OrderCreate(OrderFields):
         return self
 
 
-class OrderRead(OrderFields):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-
-    @field_validator("date", mode="before")
-    @classmethod
-    def empty_date(cls, value):
-        return value or None
-
-    @field_validator("details", mode="before")
-    @classmethod
-    def public_details(cls, value):
-        return {k: v for k, v in value.items() if not k.startswith("__")}
-
-
-class PrintableOrder(BaseModel):
+class OrderPublication(BaseModel):
     """Fields required for the printable order, matching the C# develop contract."""
 
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -68,11 +48,6 @@ class PrintableOrder(BaseModel):
     preparationStartDate: Date
     preparationEndDate: Date
     resultsProcessingStartDate: Date
-
-
-class OrderPublication(PrintableOrder):
-    """New publications require the extended form. Existing PDFs predate these fields."""
-
     seminarDate: Date
     eventsStartDate: Date
     eventsEndDate: Date
