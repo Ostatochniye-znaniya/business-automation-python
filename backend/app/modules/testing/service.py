@@ -1,7 +1,10 @@
+from datetime import date, datetime, time
+
 from fastapi import HTTPException
 
 from app.api.common import latest, staff
 from app.db.queries import rows
+from app.modules.departments.units import department_id as parse_department_id
 from app.modules.departments.units import department_key
 from app.modules.periods.service import calendar
 from app.modules.results.assessment import assessment_type
@@ -10,7 +13,18 @@ from app.modules.users.identity import MANAGER_ROLES, require_role
 PLANNERS = MANAGER_ROLES | {"hod", "department_responsible"}
 
 
-async def checks(db, actor, period=None, tid=None, rid=None):
+async def checks(
+    db,
+    actor,
+    period=None,
+    tid=None,
+    rid=None,
+    *,
+    faculty_id: int | None = None,
+    department_id: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+):
     staff(actor)
     where = ["t.discipline_id IS NOT NULL"]
     params = {}
@@ -18,6 +32,24 @@ async def checks(db, actor, period=None, tid=None, rid=None):
         if value is not None:
             where.append(f"t.{col}=:{col}")
             params[col] = value
+    if faculty_id is not None:
+        where.append("f.id=:faculty_id")
+        params["faculty_id"] = faculty_id
+    if department_id is not None:
+        chair_id = parse_department_id(department_id)
+        if chair_id is None:
+            raise HTTPException(422, "Выберите кафедру из справочника")
+        where.append("dep.id=:chair_id")
+        params["chair_id"] = chair_id
+    # The database stores Moscow wall time. Apply both bounds before conversion to UTC.
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "Дата начала периода не может быть позже даты окончания")
+    if date_from is not None:
+        where.append("t.scheduled_date>=:date_from")
+        params["date_from"] = date_from
+    if date_to is not None:
+        where.append("t.scheduled_date<=:date_to")
+        params["date_to"] = datetime.combine(date_to, time.max)
     if not actor.has_role(MANAGER_ROLES):
         if actor.has_role({"teacher"}):
             where.append(
