@@ -121,8 +121,8 @@ async def export_analytical_report(db, actor, period_id: int) -> bytes:
         )
     orders = await rows(
         db,
-        """SELECT number, order_date date, testing_start_date testing_start,
-                  testing_end_date testing_end FROM orders
+        """SELECT number, order_date date, COALESCE(testing_stage_start_date, testing_start_date) testing_start,
+                  COALESCE(testing_stage_end_date, testing_end_date) testing_end FROM orders
         WHERE semester_id=:period AND status='issued' ORDER BY order_date DESC, id DESC LIMIT 1""",
         period=period_id,
     )
