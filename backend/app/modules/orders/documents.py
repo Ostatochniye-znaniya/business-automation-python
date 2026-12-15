@@ -127,6 +127,10 @@ def order_pdf(order) -> bytes:
         f"9. Отчет о проверке остаточных знаний представляется в отдел контроля образовательного процесса {deadline}.",
         f"10. Анкетирование проводится с {day('surveyStartDate')} по {day('surveyEndDate')}; сводный отчет по анкетированию представляется до {day('surveySummaryDate')}.",
     ]
+    if fields.get("seminarDate"):
+        recommendations.append(
+            f"11. Обучающий онлайн-семинар для сотрудников проводится {day('seminarDate')}."
+        )
     story.extend(paragraph(text) for text in recommendations)
     story.extend([PageBreak(), appendix_stamp(2, order_date, order.number), Spacer(1, 30)])
     story.extend(report_form(order.year))

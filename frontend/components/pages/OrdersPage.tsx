@@ -1,6 +1,5 @@
 "use client";
 import { useRef, useState } from "react";
-import { Eye } from "lucide-react";
 import styles from "./OrdersPage.module.css";
 import Page, { Notice } from "@/components/Page";
 import Table from "@/components/table/Table";
@@ -36,7 +35,7 @@ const officials = [
   ["bossMethod", "Начальник центра по учебно-методической работе"],
 ];
 const publishedOrderWarning =
-  "изменения которые вы внесете в интерфейсе данного приложения не могут быть отображены в уже утвержденном документе. Хотите ли вы продолжить изменение данной записи?";
+  "Изменения сохранятся в карточке приказа. Утверждённый PDF останется прежним. Продолжить?";
 
 export default function OrdersPage() {
   const orders = useList<Order>("/orders"),
@@ -50,9 +49,14 @@ export default function OrdersPage() {
   const form = useRef<HTMLFormElement>(null);
   const isIssued = !!editing?.id && !editing.draft;
   const locked = isIssued && !editingPublished;
-  const willSaveDraft = !editing?.number?.trim() || !editing?.date;
-  const paperSetting = editing?.details.paperReportsRequired;
-  const paper = paperSetting === "true";
+  const willSaveDraft =
+    !isIssued && (!editing?.number?.trim() || !editing?.date);
+  const selectedPeriod = periods.data.find(
+    (row) => row.id === editing?.period_id,
+  );
+  const paper = locked
+    ? editing?.details.paperReportsRequired === "true"
+    : selectedPeriod?.paper_reports_required;
   const rows = orders.data.filter((row) =>
     `${row.draft ? "Черновик - " : ""}${row.title} ${row.number || ""} ${row.year}`
       .toLowerCase()
@@ -64,7 +68,9 @@ export default function OrdersPage() {
     const id = `order-${key}`;
     return (
       <tr key={key}>
-        <th scope="row"><label htmlFor={id}>{label}</label></th>
+        <th scope="row">
+          <label htmlFor={id}>{label}</label>
+        </th>
         <td>
           <input
             id={id}
@@ -90,19 +96,35 @@ export default function OrdersPage() {
     return (
       <tr>
         <th scope="row">{label}</th>
-        <td><div className={styles.dateRange}>
-          {[[start, "Начало"], [end, "Конец"]].map(([key, caption]) => (
-            <label key={key} htmlFor={"order-" + key}>
-              <span>{caption}</span>
-              <input id={"order-" + key} aria-label={label + ": " + caption.toLowerCase()}
-                type="date" required={!willSaveDraft} disabled={locked}
-                value={editing.details[key] || ""}
-                onChange={(event) => setEditing({ ...editing,
-                  details: { ...editing.details, [key]: event.target.value },
-                })} />
-            </label>
-          ))}
-        </div></td>
+        <td>
+          <div className={styles.dateRange}>
+            {[
+              [start, "Начало"],
+              [end, "Конец"],
+            ].map(([key, caption]) => (
+              <label key={key} htmlFor={"order-" + key}>
+                <span>{caption}</span>
+                <input
+                  id={"order-" + key}
+                  aria-label={label + ": " + caption.toLowerCase()}
+                  type="date"
+                  required={!willSaveDraft}
+                  disabled={locked}
+                  value={editing.details[key] || ""}
+                  onChange={(event) =>
+                    setEditing({
+                      ...editing,
+                      details: {
+                        ...editing.details,
+                        [key]: event.target.value,
+                      },
+                    })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+        </td>
       </tr>
     );
   }
@@ -124,17 +146,26 @@ export default function OrdersPage() {
   }
 
   async function save() {
-    if (!editing) return;
-    const draft = !editing.number?.trim() || !editing.date;
-    if (!draft && !form.current?.reportValidity()) return;
+    if (!editing || locked || action.busy || !form.current?.reportValidity())
+      return;
+    if (!willSaveDraft && !editing.number?.trim())
+      throw new Error("Укажите номер приказа");
+    if (
+      !willSaveDraft &&
+      !isIssued &&
+      !confirm("Сформировать приказ? Утверждённый PDF нельзя будет изменить.")
+    )
+      return;
+    const details = { ...editing.details };
+    if (!paper) delete details.paperReportDeadline;
     await request(
       `/orders${editing.id ? `/${editing.id}` : ""}`,
       editing.id ? "PUT" : "POST",
       {
         ...editing,
         date: editing.date || null,
-        draft,
-        details: { ...editing.details, paperReportsRequired: String(paper) },
+        draft: willSaveDraft,
+        details,
       },
     );
     setEditing(null);
@@ -150,18 +181,20 @@ export default function OrdersPage() {
     ) {
       setEditing(null);
       setEditingPublished(false);
-      }
+    }
   }
 
   return (
     <Page title="Приказы">
       <Notice
-        text={orders.error || periods.error || (action.failed ? action.notice : "")}
+        text={
+          orders.error || periods.error || (action.failed ? action.notice : "")
+        }
         error={!!orders.error || !!periods.error || action.failed}
       />
       <div className="row-actions">
         <Button
-          title="Создать приказ"
+          title="Сформировать новый приказ"
           color="btn-blue"
           onClick={create}
         />
@@ -192,9 +225,7 @@ export default function OrdersPage() {
             {
               header: "Дата",
               accessor: (row) =>
-                row.date
-                  ? new Date(row.date).toLocaleDateString("ru-RU")
-                  : "—",
+                row.date ? row.date.split("-").reverse().join(".") : "—",
             },
             {
               header: "",
@@ -204,9 +235,7 @@ export default function OrdersPage() {
                     title="Подробнее"
                     color="btn-blue"
                     onClick={() => openOrder(row)}
-                  >
-                    <Eye size={18} aria-hidden="true" />
-                  </Button>
+                  />
                   {!row.draft && (
                     <Button
                       title="Скачать PDF"
@@ -241,14 +270,22 @@ export default function OrdersPage() {
               action.run(save);
             }}
           >
-            <Notice text={action.failed ? action.notice : ""} error={action.failed} />
+            <Notice
+              text={action.failed ? action.notice : ""}
+              error={action.failed}
+            />
             {!isIssued && (
               <p className="notice">
                 Если не указать номер приказа или дату, запись сохранится как
                 черновик. Если указать оба значения, будет сформирован приказ.
               </p>
             )}
-            <p className={styles.hint}>Электронный отчёт обязателен всегда. Для бумажного отчёта отметьте флажок и укажите срок сдачи.</p>
+            <p className={styles.hint}>
+              {paper
+                ? "Требуются электронный и бумажный отчёты."
+                : "Требуется только электронный отчёт."}{" "}
+              Условия сдачи задаются для семестра.
+            </p>
             <table className={styles.parameters}>
               <thead>
                 <tr>
@@ -258,7 +295,9 @@ export default function OrdersPage() {
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row"><label htmlFor="order-date">Дата приказа</label></th>
+                  <th scope="row">
+                    <label htmlFor="order-date">Дата приказа</label>
+                  </th>
                   <td>
                     <input
                       id="order-date"
@@ -267,13 +306,18 @@ export default function OrdersPage() {
                       disabled={locked}
                       value={editing.date || ""}
                       onChange={(event) =>
-                        setEditing({ ...editing, date: event.target.value || null })
+                        setEditing({
+                          ...editing,
+                          date: event.target.value || null,
+                        })
                       }
                     />
                   </td>
                 </tr>
                 <tr>
-                  <th scope="row"><label htmlFor="order-number">Номер приказа</label></th>
+                  <th scope="row">
+                    <label htmlFor="order-number">Номер приказа</label>
+                  </th>
                   <td>
                     <input
                       id="order-number"
@@ -288,12 +332,14 @@ export default function OrdersPage() {
                   </td>
                 </tr>
                 <tr>
-                  <th scope="row"><label htmlFor="order-title">Название</label></th>
+                  <th scope="row">
+                    <label htmlFor="order-title">Название</label>
+                  </th>
                   <td>
                     <input
                       id="order-title"
                       required
-                      maxLength={500}
+                      maxLength={255}
                       disabled={locked}
                       value={editing.title}
                       onChange={(event) =>
@@ -303,11 +349,15 @@ export default function OrdersPage() {
                   </td>
                 </tr>
                 <tr>
-                  <th scope="row"><label htmlFor="order-period">Семестр проведения проверки</label></th>
+                  <th scope="row">
+                    <label htmlFor="order-period">
+                      Семестр проведения проверки
+                    </label>
+                  </th>
                   <td>
                     <select
                       id="order-period"
-                      required={!willSaveDraft}
+                      required
                       disabled={locked}
                       value={editing.period_id || ""}
                       onChange={(event) => {
@@ -336,44 +386,42 @@ export default function OrdersPage() {
                   "eventsStartDate",
                   "eventsEndDate",
                 )}
-                {dateRangeRow("1 этап — подготовка", "preparationStartDate", "preparationEndDate")}
-                {dateRangeRow("2 этап — тестирование", "testingStartDate", "testingEndDate")}
-                {detailRow("seminarDate", "Обучающий онлайн-семинар для сотрудников", "date")}
-                {detailRow("electronicReportDeadline", "Сдача электронных отчётов до", "date")}
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="order-paper">Сдавать бумажные отчёты</label>
-                  </th>
-                  <td>
-                    <div className={styles.paperOption}>
-                    <input
-                      id="order-paper"
-                      type="checkbox"
-                      checked={paper}
-                      disabled={locked}
-                      onChange={(event) => {
-                        const details: Order["details"] = {
-                          ...editing.details,
-                          paperReportsRequired: String(event.target.checked),
-                        };
-                        if (!event.target.checked) delete details.paperReportDeadline;
-                        setEditing({ ...editing, details });
-                      }}
-                    />
-                    {paper && (
-                      <label className={styles.paperDeadline} htmlFor="order-paperReportDeadline">
-                        <span>Сдать до</span>
-                        <input id="order-paperReportDeadline" type="date"
-                          required={!willSaveDraft} disabled={locked}
-                          value={editing.details.paperReportDeadline || ""}
-                          onChange={(event) => setEditing({ ...editing, details: {
-                            ...editing.details, paperReportDeadline: event.target.value,
-                          } })} />
-                      </label>
-                    )}
-                    </div>
-                  </td>
-                </tr>
+                {dateRangeRow(
+                  "1 этап — подготовка",
+                  "preparationStartDate",
+                  "preparationEndDate",
+                )}
+                {dateRangeRow(
+                  "2 этап — тестирование",
+                  "testingStartDate",
+                  "testingEndDate",
+                )}
+                {detailRow(
+                  "seminarDate",
+                  "Обучающий онлайн-семинар для сотрудников",
+                  "date",
+                )}
+                {detailRow(
+                  "electronicReportDeadline",
+                  "Сдача электронных отчётов до",
+                  "date",
+                )}
+                {paper &&
+                  detailRow(
+                    "paperReportDeadline",
+                    "Сдача бумажных отчётов до",
+                    "date",
+                  )}
+                {dateRangeRow(
+                  "Анкетирование",
+                  "surveyStartDate",
+                  "surveyEndDate",
+                )}
+                {detailRow(
+                  "surveySummaryDate",
+                  "Сводный отчёт по анкетированию до",
+                  "date",
+                )}
                 {dateRangeRow(
                   "Сводный отчёт / 3 этап — обработка результатов",
                   "resultsProcessingStartDate",
@@ -383,7 +431,13 @@ export default function OrdersPage() {
               </tbody>
             </table>
             <div className="row-actions">
-              <button type="button" className="modal-cancel" onClick={closeEditor}>Отмена</button>
+              <button
+                type="button"
+                className="modal-cancel"
+                onClick={closeEditor}
+              >
+                Отмена
+              </button>
               {locked ? (
                 <>
                   {isLpr && (
@@ -413,9 +467,17 @@ export default function OrdersPage() {
               ) : (
                 <>
                   <Button
-                    title={isIssued ? "Сохранить изменения" : willSaveDraft ? "Сохранить черновик" : "Сформировать приказ"}
+                    title={
+                      isIssued
+                        ? "Сохранить изменения"
+                        : willSaveDraft
+                          ? "Сохранить черновик"
+                          : "Сформировать приказ"
+                    }
                     color="btn-blue"
-                    disabled={action.busy || !editing.title}
+                    disabled={
+                      action.busy || !editing.title.trim() || !selectedPeriod
+                    }
                     onClick={() => action.run(save)}
                   />
                   {editing.id && editing.draft && (
@@ -436,7 +498,6 @@ export default function OrdersPage() {
                 </>
               )}
             </div>
-
           </form>
         )}
       </Modal>

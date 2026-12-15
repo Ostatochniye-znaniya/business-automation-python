@@ -30,7 +30,7 @@
   width: 58%;
 }
 
-.parameters input:not([type="checkbox"]),
+.parameters input,
 .parameters select {
   display: block;
   box-sizing: border-box;
@@ -45,15 +45,13 @@
   font: inherit;
 }
 
-.dateRange,
-.paperOption {
+.dateRange {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
-.dateRange > label,
-.paperDeadline {
+.dateRange > label {
   display: grid;
   flex: 1;
   min-width: 0;
@@ -63,16 +61,6 @@
 .dateRange {
   width: 100%;
   min-width: 0;
-}
-
-.paperOption {
-  width: 100%;
-  min-width: 0;
-}
-
-.paperOption input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
 }
 
 @media (max-width: 640px) {
