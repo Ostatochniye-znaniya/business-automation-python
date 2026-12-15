@@ -1,213 +1,147 @@
-from datetime import datetime
+from fastapi import HTTPException
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from app.api.common import latest, staff
+from app.db.queries import rows
+from app.modules.departments.units import department_key
+from app.modules.periods.service import calendar
+from app.modules.results.assessment import assessment_type
+from app.modules.users.identity import MANAGER_ROLES, require_role
 
-from app.core.exceptions import NotFoundError
-from app.core.paginated import PaginatedResponse
-from app.modules.disciplines.models import Discipline
-from app.modules.groups.models import GroupPeriod, StudyGroup
-from app.modules.periods.models import TestingPeriod
-from app.modules.testing.models import KnowledgeTest, TestAssignment
-from app.modules.testing.schemas import KnowledgeTestCreate
-from app.modules.users.models import User
-from app.modules.users.schemas import UserRead
+PLANNERS = MANAGER_ROLES | {"hod", "department_responsible"}
 
 
-class TestingService:
-    def __init__(self, session: AsyncSession):
-        self.session = session
-
-    async def participation_count(self, period_id: int, department_ids: set[int]) -> int:
-        from sqlalchemy import func
-
-        from app.modules.testing.models import GroupParticipation
-
-        return (
-            await self.session.scalar(
-                select(func.count(GroupParticipation.id))
-                .join(StudyGroup, StudyGroup.id == GroupParticipation.group_id)
-                .where(
-                    GroupParticipation.period_id == period_id,
-                    GroupParticipation.participates.is_(True),
-                    StudyGroup.department_id.in_(department_ids),
+async def checks(db, actor, period=None, tid=None, rid=None):
+    staff(actor)
+    where = ["t.discipline_id IS NOT NULL"]
+    params = {}
+    for col, value in (("semester_id", period), ("id", tid), ("report_id", rid)):
+        if value is not None:
+            where.append(f"t.{col}=:{col}")
+            params[col] = value
+    if not actor.has_role(MANAGER_ROLES):
+        if actor.has_role({"teacher"}):
+            where.append(
+                "EXISTS(SELECT 1 FROM testing_teacher_approval x WHERE x.testing_id=t.id AND x.teacher_id=:uid)"
+            )
+            params["uid"] = actor.id
+        elif actor.has_role({"hod"}):
+            where.append("p.department_id=:dep")
+            params["dep"] = actor.department_id
+        else:
+            where.append("f.id=:fac")
+            params["fac"] = actor.faculty_id
+    periods = await calendar(db)
+    extra = await latest(db, "py.report")
+    data = await rows(
+        db,
+        """SELECT t.id,t.id knowledge_test_id,t.semester_id period_id,t.group_id,t.discipline_id,
+      g.group_number group_name,d.name discipline_name,p.name program_name,p.cypher_of_the_direction program_code,
+      dep.name department_name,dep.id chair,f.id faculty_id,f.faculty_name,t.report_id,r.teacher_id,u.name teacher_name,
+      t.status,t.room,t.selection_period_start start_date,t.selection_period_end end_date,
+      DATE_SUB(TIMESTAMP(DATE(t.scheduled_date),COALESCE(t.scheduled_time,TIME(t.scheduled_date))),INTERVAL 3 HOUR) scheduled_at,
+      r.status review_status,r.review_comment electronic_comment,r.done_in_paper_form paper,r.file_path,r.assessment_type,
+      (SELECT COUNT(*) FROM students s WHERE s.group_id=t.group_id) total_students,
+      (SELECT COUNT(*) FROM testing_student_results sr WHERE sr.testing_id=t.id) participated_students,
+      a.teacher_id assigned,a.status approval,a.comment,assigned_user.name assigned_teacher_name
+    FROM testing t JOIN study_groups g ON g.id=t.group_id JOIN disciplines d ON d.id=t.discipline_id
+    LEFT JOIN study_programs p ON p.id=g.study_program_id LEFT JOIN departments dep ON dep.id=p.department_id
+    LEFT JOIN faculties f ON f.id=dep.faculty_id LEFT JOIN reports r ON r.id=t.report_id
+    LEFT JOIN users u ON u.id=r.teacher_id LEFT JOIN testing_teacher_approval a ON a.testing_id=t.id
+    LEFT JOIN users assigned_user ON assigned_user.id=a.teacher_id
+    WHERE """
+        + " AND ".join(where)
+        + " ORDER BY t.id,a.teacher_id",
+        **params,
+    )
+    result = {}
+    for r in data:
+        if r["period_id"] not in periods:
+            continue
+        s = periods[r["period_id"]]
+        a = {"approved": "AGREED", "rejected": "REJECTED"}.get(r["approval"], "PROPOSED")
+        if r["id"] not in result:
+            e = extra.get(r["report_id"], {})
+            electronic = {
+                "Signed": "APPROVED",
+                "Rejected": "REJECTED",
+                "Returned": "REJECTED",
+                "Pending": "SUBMITTED",
+            }.get(r["review_status"], "DRAFT" if r["report_id"] else "MISSING")
+            paper = (
+                "APPROVED"
+                if r["paper"]
+                else e.get("paper_status", "MISSING")
+                if s["paper_reports_required"]
+                else "NOT_REQUIRED"
+            )
+            status = {
+                "completed": "COMPLETED",
+                "inprogress": "IN_PROGRESS",
+                "cancelled": "CANCELLED",
+                "canceled": "CANCELLED",
+            }.get((r["status"] or "").lower(), "PLANNED")
+            pct = (
+                100 * r["participated_students"] / r["total_students"] if r["total_students"] else 0
+            )
+            result[r["id"]] = dict(
+                r,
+                assignments=[],
+                status=status,
+                teacher_id=r["teacher_id"] or r["assigned"],
+                assessment_type=assessment_type(r["assessment_type"]),
+                period_name=s["name"],
+                period_status=s["status"],
+                department_id=department_key(r["chair"]),
+                electronic_status=electronic,
+                paper_status=paper,
+                paper_reports_required=s["paper_reports_required"],
+                paper_comment=e.get("paper_comment"),
+                previous_teacher_name=e.get("previous_teacher_name"),
+                agreement_status=a,
+                agreement_comment=r["comment"],
+                final_status="COMPLETE"
+                if electronic == "APPROVED" and paper in {"APPROVED", "NOT_REQUIRED"}
+                else "PENDING",
+                has_file=bool(r["file_path"]),
+                participation_percentage=round(pct, 1),
+                at_least_half_participated=pct >= 50,
+                stage="Завершено"
+                if status == "COMPLETED"
+                else "Проверка"
+                if r["scheduled_at"]
+                else "Назначение даты",
+            )
+        if r["assigned"]:
+            result[r["id"]]["assignments"].append(
+                dict(
+                    id=r["assigned"],
+                    teacher_id=r["assigned"],
+                    teacher_name=r["assigned_teacher_name"],
+                    start_date=r["start_date"],
+                    end_date=r["end_date"],
+                    scheduled_at=r["scheduled_at"],
+                    agreement_status=a,
+                    agreement_comment=r["comment"],
                 )
             )
-        ) or 0
+    return list(result.values())
 
-    async def scheduled_count(self, period_id: int, department_ids: set[int]) -> int:
-        from sqlalchemy import func
 
-        from app.core.enums import KnowledgeTestStatus
+async def check(db, actor, **where):
+    items = await checks(db, actor, **where)
+    if not items:
+        raise HTTPException(404, "Проверка не найдена")
+    return items[0]
 
-        return (
-            await self.session.scalar(
-                select(func.count(KnowledgeTest.id))
-                .join(StudyGroup, StudyGroup.id == KnowledgeTest.group_id)
-                .where(
-                    KnowledgeTest.period_id == period_id,
-                    KnowledgeTest.status != KnowledgeTestStatus.CANCELLED,
-                    StudyGroup.department_id.in_(department_ids),
-                )
-            )
-        ) or 0
 
-    async def get_by_id(self, entity_id: int) -> KnowledgeTest:
-        entity = await self.session.get(KnowledgeTest, entity_id)
-        if entity is None:
-            raise NotFoundError("KnowledgeTest not found")
-        return entity
-
-    async def get_by_id_with_relations(self, entity_id: int) -> KnowledgeTest:
-        """Fetch a single test with eager-loaded relationships."""
-        query = (
-            select(KnowledgeTest)
-            .options(
-                selectinload(KnowledgeTest.group).selectinload(StudyGroup.program),
-                selectinload(KnowledgeTest.discipline).selectinload(Discipline.department),
-                selectinload(KnowledgeTest.period),
-                selectinload(KnowledgeTest.teacher),
-                selectinload(KnowledgeTest.reports_list),
-            )
-            .where(KnowledgeTest.id == entity_id)
-        )
-        entity = await self.session.scalar(query)
-        if entity is None:
-            raise NotFoundError("KnowledgeTest not found")
-        return entity
-
-    async def list_by_period(
-        self, period_id: int, offset: int = 0, limit: int = 100
-    ) -> PaginatedResponse:
-        from app.core.paginated import paginate
-
-        return await paginate(
-            self.session,
-            select(KnowledgeTest)
-            .where(KnowledgeTest.period_id == period_id)
-            .order_by(KnowledgeTest.id),
-            offset=offset,
-            limit=limit,
-        )
-
-    async def list_by_period_with_relations(
-        self, period_id: int, offset: int = 0, limit: int = 100
-    ) -> PaginatedResponse:
-        """Fetch tests with eager-loaded relationships — group, discipline, period, teacher, reports."""
-        from app.core.paginated import paginate
-
-        return await paginate(
-            self.session,
-            select(KnowledgeTest)
-            .options(
-                selectinload(KnowledgeTest.group).selectinload(StudyGroup.program),
-                selectinload(KnowledgeTest.discipline).selectinload(Discipline.department),
-                selectinload(KnowledgeTest.period),
-                selectinload(KnowledgeTest.teacher),
-                selectinload(KnowledgeTest.reports_list),
-            )
-            .where(KnowledgeTest.period_id == period_id)
-            .order_by(KnowledgeTest.id),
-            offset=offset,
-            limit=limit,
-        )
-
-    async def list_all_by_period(self, period_id: int) -> list[KnowledgeTest]:
-        """Fetch ALL tests for a period with eager-loaded relationships, no pagination."""
-        result = await self.session.execute(
-            select(KnowledgeTest)
-            .options(
-                selectinload(KnowledgeTest.group).selectinload(StudyGroup.program),
-                selectinload(KnowledgeTest.discipline).selectinload(Discipline.department),
-                selectinload(KnowledgeTest.period),
-                selectinload(KnowledgeTest.teacher),
-                selectinload(KnowledgeTest.reports_list),
-            )
-            .where(KnowledgeTest.period_id == period_id)
-            .order_by(KnowledgeTest.id)
-        )
-        return list(result.scalars().all())
-
-    async def create(self, data: KnowledgeTestCreate, actor: UserRead) -> KnowledgeTest:
-        from app.core.enums import KnowledgeTestStatus
-        from app.core.exceptions import ConflictError, ValidationError
-        from app.core.permissions import MANAGERS, audit, require_role
-        from app.modules.periods.service import PeriodService
-
-        require_role(actor, MANAGERS)
-        await PeriodService(self.session).require_editable(data.period_id)
-        if data.status != KnowledgeTestStatus.PLANNED:
-            raise ValidationError("Новая проверка создаётся только в статусе PLANNED")
-        for model, entity_id in (
-            (StudyGroup, data.group_id),
-            (TestingPeriod, data.period_id),
-            (Discipline, data.discipline_id),
-            (User, data.teacher_id),
-        ):
-            if entity_id is not None and await self.session.get(model, entity_id) is None:
-                raise NotFoundError(f"{model.__name__} not found")
-        if await self.session.get(GroupPeriod, (data.group_id, data.period_id)) is None:
-            self.session.add(GroupPeriod(group_id=data.group_id, period_id=data.period_id))
-        if await self.session.scalar(
-            select(KnowledgeTest.id).where(
-                KnowledgeTest.group_id == data.group_id,
-                KnowledgeTest.period_id == data.period_id,
-                KnowledgeTest.discipline_id == data.discipline_id,
-                KnowledgeTest.status != KnowledgeTestStatus.CANCELLED,
-            )
-        ):
-            raise ConflictError("Проверка группы по этой дисциплине уже существует")
-        entity = KnowledgeTest(**data.model_dump())
-        if data.scheduled_at is not None:
-            from datetime import UTC
-
-            from app.core.time import MOSCOW, utc_naive
-
-            entity.scheduled_at = utc_naive(data.scheduled_at)
-            period = await PeriodService(self.session).get_by_id(data.period_id)
-            day = entity.scheduled_at.replace(tzinfo=UTC).astimezone(MOSCOW).date()
-            if not period.start_date <= day <= period.end_date:
-                raise ValidationError("Дата проверки должна находиться внутри периода")
-        if data.teacher_id is not None:
-            from app.core.enums import UserRole
-
-            teacher = await self.session.get(User, data.teacher_id)
-            discipline = await self.session.get(Discipline, data.discipline_id)
-            if (
-                not teacher.is_active
-                or teacher.role != UserRole.TEACHER
-                or (discipline.department_id and teacher.department_id != discipline.department_id)
-            ):
-                raise ValidationError("Преподаватель не может проводить эту дисциплину")
-            entity.assignments = [
-                TestAssignment(
-                    teacher_id=data.teacher_id,
-                    scheduled_at=entity.scheduled_at,
-                    agreement_status="PROPOSED",
-                )
-            ]
-        self.session.add(entity)
-        audit(self.session, actor, "testing.create")
-        await self.session.commit()
-        await self.session.refresh(entity, ["assignments"])
-        return entity
-
-    async def update_schedule(
-        self, test_id: int, scheduled_at: datetime, actor: UserRead
-    ) -> KnowledgeTest:
-        """Propose a new time using the same scope and agreement rules as assignment."""
-        from app.core.exceptions import ValidationError
-        from app.modules.testing.schemas import AssignmentSave
-        from app.modules.testing.workflow import TestingWorkflow
-
-        entity = await self.get_by_id(test_id)
-        if entity.teacher_id is None or not entity.room:
-            raise ValidationError("Сначала назначьте преподавателя и аудиторию")
-        return await TestingWorkflow(self.session).assign(
-            test_id,
-            AssignmentSave(
-                teacher_id=entity.teacher_id, scheduled_at=scheduled_at, room=entity.room
-            ),
-            actor,
-        )
+def scope(actor, r):
+    require_role(actor, PLANNERS)
+    if not actor.has_role(MANAGER_ROLES) and not (
+        actor.has_role({"hod"})
+        and actor.department_id
+        and r["chair"] == actor.department_id
+        or actor.has_role({"department_responsible"})
+        and actor.faculty_id
+        and actor.faculty_id == r["faculty_id"]
+    ):
+        raise HTTPException(403, "Другое подразделение")

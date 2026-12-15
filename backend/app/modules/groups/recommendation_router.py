@@ -1,75 +1,109 @@
-from typing import Annotated
+from collections import defaultdict
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import Response
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, HTTPException
 
-from app.core.paginated import PaginatedResponse
-from app.db.dependencies import get_db_session
-from app.modules.groups.recommendation_schemas import (
-    RecommendationHistoryRead,
-    RecommendationRead,
-    RecommendationSave,
-)
-from app.modules.groups.recommendations import RecommendationService
-from app.modules.users.dependencies import get_current_user
-from app.modules.users.schemas import UserRead
+from app.api.common import editable, manager, page, record
+from app.db.queries import execute, one, rows
+from app.modules.groups.recommendation_schemas import RecommendationSave
+from app.modules.groups.service import group_rows
+from app.modules.periods.service import calendar
+from app.modules.testing.service import checks
+from app.modules.users.identity import Actor, Session
 
-router = APIRouter(prefix="/recommendations", tags=["recommendations"])
+router = APIRouter()
 
 
-def get_service(session: Annotated[AsyncSession, Depends(get_db_session)]) -> RecommendationService:
-    return RecommendationService(session)
-
-
-@router.get("", response_model=PaginatedResponse[RecommendationRead])
-async def list_recommendations(
-    service: Annotated[RecommendationService, Depends(get_service)],
-    period_id: Annotated[int | None, Query(gt=0)] = None,
-    group_id: Annotated[int | None, Query(gt=0)] = None,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+@router.get("/groups/testing-overview")
+async def group_overview(
+    db: Session,
+    actor: Actor,
+    offset: int = 0,
+    limit: int = 100,
+    faculty_id: int | None = None,
+    study_program_id: int | None = None,
+    academic_year: str | None = None,
+    semester: int | None = None,
 ):
-    return await service.list_recommendations(
-        period_id=period_id, group_id=group_id, offset=offset, limit=limit
+    manager(actor)
+    periods = await calendar(db)
+    selected = [
+        i
+        for i, s in periods.items()
+        if (not academic_year or s["academic_year"] == academic_year)
+        and (not semester or s["semester"] == semester)
+    ]
+    groups = [
+        g
+        for g in await group_rows(db)
+        if (not faculty_id or g["faculty_id"] == faculty_id)
+        and (not study_program_id or g["study_program_id"] == study_program_id)
+    ]
+    tests = defaultdict(list)
+    for r in await checks(db, actor):
+        if r["period_id"] in selected:
+            tests[r["group_id"]].append(
+                {k: r[k] for k in ("period_id", "discipline_name", "status", "scheduled_at")}
+            )
+    recs = defaultdict(list)
+    for r in await rows(
+        db, "SELECT id version,semester_id period_id,study_group_id gid FROM recommendation_history"
+    ):
+        recs[r["gid"]].append(
+            dict(period_id=r["period_id"], version=r["version"], recommended=True)
+        )
+    for g in groups:
+        g.update(
+            enrolled_period_ids=selected, recommendations=recs[g["id"]], testings=tests[g["id"]]
+        )
+    return page(groups, offset, limit)
+
+
+@router.put("/recommendations")
+async def recommendations(data: RecommendationSave, db: Session, actor: Actor):
+    manager(actor)
+    await one(db, "SELECT id FROM testing_planning_state WHERE id=1 FOR UPDATE")
+    for x in data.changes:
+        await editable(db, x.period_id, planning=True)
+        p = dict(s=x.period_id, g=x.group_id)
+        current = await rows(
+            db,
+            "SELECT id FROM recommendation_history WHERE semester_id=:s AND study_group_id=:g FOR UPDATE",
+            **p,
+        )
+        if (current[0]["id"] if current else 0) != x.expected_version:
+            raise HTTPException(409, "План уже изменён")
+        if x.recommended and not current:
+            await execute(
+                db,
+                "INSERT INTO recommendation_history(study_group_id,semester_id,user_id) VALUES(:g,:s,:u)",
+                **p,
+                u=actor.id,
+            )
+        elif not x.recommended and current:
+            await execute(
+                db, "DELETE FROM recommendation_history WHERE id=:id", id=current[0]["id"]
+            )
+        await record(db, actor, "py.recommendation", "group", x.group_id, x.model_dump())
+    await execute(db, "UPDATE testing_planning_state SET version=version+1 WHERE id=1")
+    await db.commit()
+    return data.changes
+
+
+@router.get("/recommendations/history")
+async def history(group_id: int, db: Session, actor: Actor, offset: int = 0, limit: int = 100):
+    import json
+
+    manager(actor)
+    periods = await calendar(db)
+    events = await rows(
+        db,
+        "SELECT actor_name changed_by_name,created_at changed_at,new_state FROM audit_logs WHERE entity_id=:i AND action='py.recommendation' ORDER BY id DESC",
+        i=str(group_id),
     )
-
-
-@router.put("", response_model=list[RecommendationRead])
-async def save_recommendations(
-    data: RecommendationSave,
-    actor: Annotated[UserRead, Depends(get_current_user)],
-    service: Annotated[RecommendationService, Depends(get_service)],
-):
-    return await service.save(data, actor)
-
-
-@router.get("/history", response_model=PaginatedResponse[RecommendationHistoryRead])
-async def history(
-    group_id: Annotated[int, Query(gt=0)],
-    service: Annotated[RecommendationService, Depends(get_service)],
-    period_id: Annotated[int | None, Query(gt=0)] = None,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, le=100)] = 100,
-):
-    return await service.history(group_id, period_id=period_id, offset=offset, limit=limit)
-
-
-@router.get("/export")
-async def export(
-    period_id: Annotated[int, Query(gt=0)],
-    service: Annotated[RecommendationService, Depends(get_service)],
-    faculty_id: Annotated[int | None, Query(gt=0)] = None,
-    study_program_id: Annotated[int | None, Query(gt=0)] = None,
-):
-    content = await service.export(
-        period_id, faculty_id=faculty_id, study_program_id=study_program_id
-    )
-    return Response(
-        content,
-        media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="recommended-groups-{period_id}.csv"',
-            "Cache-Control": "no-store",
-        },
-    )
+    for e in events:
+        data = json.loads(e.pop("new_state"))
+        e.update(
+            period_name=periods.get(data["period_id"], {}).get("name", "—"),
+            recommended=data["recommended"],
+        )
+    return page(events, offset, limit)

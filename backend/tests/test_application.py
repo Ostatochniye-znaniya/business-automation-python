@@ -5,12 +5,6 @@ def test_application_created(application):
     assert isinstance(application, FastAPI)
 
 
-async def test_health(client):
-    response = await client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
-
-
 async def test_swagger_and_openapi(client):
     assert (await client.get("/docs")).status_code == 200
     response = await client.get("/openapi.json")
@@ -23,11 +17,11 @@ async def test_swagger_and_openapi(client):
         "/api/disciplines",
         "/api/groups",
         "/api/periods",
-        "/api/periods/{period_id}",
-        "/api/reports",
+        "/api/periods/{pid}",
+        "/api/reports/overview",
         "/api/results",
         "/api/students",
-        "/api/students/{student_id}",
+        "/api/students/{uid}",
         "/api/testing",
         "/api/users",
     } <= paths

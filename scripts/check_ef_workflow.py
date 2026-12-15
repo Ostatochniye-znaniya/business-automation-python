@@ -10,7 +10,8 @@ if (
     or os.environ.get("ALLOW_FIXTURE_WRITES") != "yes"
 ):
     raise SystemExit("Use only with a fresh disposable demo fixture")
-c = httpx.Client(base_url="http://frontend:3000/py/api/", timeout=30)
+base = "http://127.0.0.1:46119" if os.environ["APP_ENV"] == "test" else "http://frontend:3000"
+c = httpx.Client(base_url=f"{base}/py/api/", timeout=30)
 
 
 def call(path, method="GET", **kwargs):
