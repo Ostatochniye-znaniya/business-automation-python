@@ -20,7 +20,7 @@ async def admin_checks(
     electronic_status: str = "",
 ):
     manager(actor)
-    return page(
+    return _scheduled_page(
         [
             r
             for r in await checks(db, actor, period_id)
@@ -46,6 +46,12 @@ async def admin_checks(
         offset,
         limit,
     )
+
+
+def _scheduled_page(records, offset, limit):
+    # Keep unscheduled checks first and page boundaries stable for equal start times.
+    records.sort(key=lambda row: (row["scheduled_at"] is not None, row["scheduled_at"], row["id"]))
+    return page(records, offset, limit)
 
 
 @router.get("/administration/checks/{tid}")

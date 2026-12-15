@@ -57,6 +57,13 @@ const dateFormat = new Intl.DateTimeFormat("ru-RU", {
   timeZone: "Europe/Moscow",
 });
 
+function scheduledTime(value: string | null) {
+  if (!value) return "Не назначены";
+  // The checks API returns UTC timestamps without an offset.
+  const utc = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : value + "Z";
+  return dateFormat.format(new Date(utc));
+}
+
 function useCheckRequest<T>(path: string) {
   const [response, setResponse] = useState<CheckResponse<T>>();
   useEffect(() => {
@@ -100,7 +107,7 @@ function CheckDetails({ id, onClose }: { id: number; onClose: () => void }) {
             <dd>{check.teacher_name ?? "Не назначен"}</dd>
             <dt>Дата и время (Москва)</dt>
             <dd>
-              {check.scheduled_at ? dateFormat.format(new Date(check.scheduled_at)) : "Не назначены"}
+              {scheduledTime(check.scheduled_at)}
             </dd>
             <dt>Аудитория</dt>
             <dd>{check.room || "Не указана"}</dd>
@@ -267,6 +274,7 @@ function ChecksContent() {
                 { header: "Группа", accessor: "group_name" },
                 { header: "Дисциплина", accessor: "discipline_name" },
                 { header: "Семестр", accessor: "period_name" },
+                { header: "Дата и время (Москва)", accessor: (check) => scheduledTime(check.scheduled_at) },
                 { header: "Статус", accessor: (check) => statuses[check.status] ?? check.status },
                 { header: "Текущий этап", accessor: "stage" },
                 {
