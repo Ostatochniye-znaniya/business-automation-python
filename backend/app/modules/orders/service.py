@@ -61,7 +61,15 @@ class OrderService:
         try:
             fields = OrderPublication.model_validate(data.details)
         except SchemaValidationError as error:
-            names = ", ".join(str(item["loc"][0]) for item in error.errors())
+            labels = {
+                "surveySummaryDate": "Сводный отчёт по анкетированию до",
+                "surveyStartDate": "Начало анкетирования",
+                "surveyEndDate": "Окончание анкетирования",
+            }
+            names = ", ".join(
+                labels.get(str(item["loc"][0]), str(item["loc"][0]))
+                for item in error.errors()
+            )
             raise ValidationError(
                 f"Заполните корректно обязательные поля приказа: {names}"
             ) from error
