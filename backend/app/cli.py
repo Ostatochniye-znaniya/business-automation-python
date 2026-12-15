@@ -5,25 +5,31 @@ import asyncio
 
 from sqlalchemy import select
 
-from app.core.enums import UserRole
-from app.db.base import register_models
 from app.db.session import engine, session_factory
-from app.modules.users.models import User
+from app.modules.users.identity import ROLE_NAMES
+from app.modules.users.models import Role, Status, User, UserRole
 
 
 async def bootstrap(external_id: str, full_name: str) -> None:
-    register_models()
     try:
-        async with session_factory() as session:
-            existing = await session.scalar(select(User).where(User.external_id == external_id))
-            if existing:
+        async with session_factory.begin() as session:
+            if await session.scalar(select(User.id).where(User.external_id == external_id)):
                 raise ValueError("Сотрудник с таким внешним идентификатором уже существует")
-            actor = User(
-                external_id=external_id, full_name=full_name, role=UserRole.ADMIN, is_active=True
-            )
-            session.add(actor)
-            await session.commit()
-            print(f"Создан администратор: id={actor.id}")
+            role = await session.scalar(select(Role).where(Role.role_name == ROLE_NAMES["admin"]))
+            if role is None:
+                role = Role(role_name=ROLE_NAMES["admin"])
+                session.add(role)
+            status = await session.scalar(select(Status).where(Status.status_name == "Активен"))
+            if status is None:
+                status = Status(status_name="Активен")
+                session.add(status)
+            await session.flush()
+            user = User(external_id=external_id, name=full_name, status_id=status.id)
+            session.add(user)
+            await session.flush()
+            uid = user.id
+            session.add(UserRole(user_id=uid, role_id=role.id))
+        print(f"Создан администратор: id={uid}")
     finally:
         await engine.dispose()
 

@@ -19,7 +19,6 @@ services:
     build: ./backend
     env_file: .env
     environment:
-      DATABASE_LAYOUT: ef
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
       APP_ENV: ${APP_ENV:-development}
       DEMO_DATA: ${DEMO_DATA:-true}

@@ -7,10 +7,25 @@ from app.db.tables import EF_MIGRATIONS, metadata
 
 
 async def verify_schema(connection: AsyncConnection) -> None:
-    tables = set(await connection.run_sync(lambda sync: inspect(sync).get_table_names()))
+    def read_columns(sync):
+        return inspect(sync).get_multi_columns(filter_names=list(metadata.tables))
+
+    columns = {
+        name: {c["name"] for c in fields}
+        for (_, name), fields in (await connection.run_sync(read_columns)).items()
+    }
+    tables = set(columns)
     missing = set(metadata.tables) - tables
     if missing:
         raise RuntimeError(f"В базе отсутствуют таблицы: {', '.join(sorted(missing))}")
+    missing_columns = [
+        f"{name}.{key}"
+        for name, table in metadata.tables.items()
+        for key in table.columns.keys()
+        if key not in columns[name]
+    ]
+    if missing_columns:
+        raise RuntimeError(f"В базе отсутствуют колонки: {', '.join(missing_columns)}")
     await verify_migration(connection)
 
 

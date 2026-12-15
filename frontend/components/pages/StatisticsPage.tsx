@@ -48,7 +48,7 @@ export default function StatisticsPage() {
       <Table
         data={data}
         columns={[
-          { header: "Факультет / институт", accessor: "name" },
+          { header: "Подразделение", accessor: "name" },
           {
             header: "Группы · норматив",
             accessor: (row) => row.groups.required,

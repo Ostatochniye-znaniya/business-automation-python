@@ -10,7 +10,7 @@ from app.db.tables import EF_MIGRATIONS, metadata
 
 
 def create_schema(connection: Connection) -> None:
-    if set(inspect(connection).get_table_names()) - {"alembic_version"}:
+    if inspect(connection).get_table_names():
         raise RuntimeError("Для инициализации стенда нужна пустая база")
     metadata.create_all(connection)
     connection.execute(
@@ -27,7 +27,14 @@ async def main():
     from app.db.schema import verify_schema
     from app.db.session import engine
 
-    if get_settings().APP_ENV not in {"development", "test"} or make_url(get_settings().DATABASE_URL).host != "db":
+    settings = get_settings()
+    url = make_url(settings.DATABASE_URL)
+    verification = (
+        settings.APP_ENV == "test"
+        and url.host in {"localhost", "127.0.0.1"}
+        and url.database == "knowledge_verification"
+    )
+    if not verification and (settings.APP_ENV not in {"development", "test"} or url.host != "db"):
         raise RuntimeError("Инициализация разрешена только для локального сервиса db")
     try:
         async with engine.begin() as connection:
