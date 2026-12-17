@@ -13,27 +13,38 @@ CHECKS_URL = "/api/administration/checks"
 @pytest.fixture
 async def scheduled_checks(workflow, db_session):
     async def add(table, **values):
-        result = await db_session.execute(insert(metadata.tables[table]).values(**values))
+        result = await db_session.execute(
+            insert(metadata.tables[table]).values(**values)
+        )
         return result.inserted_primary_key[0]
 
     admin = workflow["admin"]
     semester = await current_semester(db_session)
-    another_period = (await one(
-        db_session, "SELECT id FROM semesters WHERE id<>:current ORDER BY id DESC LIMIT 1",
-        current=semester["id"],
-    ))["id"]
+    another_period = (
+        await one(
+            db_session,
+            "SELECT id FROM semesters WHERE id<>:current ORDER BY id DESC LIMIT 1",
+            current=semester["id"],
+        )
+    )["id"]
     month = 3 if semester["semester_part"] == 1 else 10
     start = date(semester["semester_year"], month, 10)
     end = start + timedelta(days=1)
 
-    other_department = await add("departments", name="Кафедра вне фильтра", faculty_id=admin.faculty_id)
+    other_department = await add(
+        "departments", name="Кафедра вне фильтра", faculty_id=admin.faculty_id
+    )
     other_faculty = await add("faculties", faculty_name="Факультет вне фильтра")
-    foreign_department = await add("departments", name="Чужая кафедра", faculty_id=other_faculty)
+    foreign_department = await add(
+        "departments", name="Чужая кафедра", faculty_id=other_faculty
+    )
 
     async def catalog(chair, number):
         program = await add("study_programs", name=number, department_id=chair)
         group = await add("study_groups", group_number=number, study_program_id=program)
-        discipline = await add("disciplines", name=f"Дисциплина {number}", department_id=chair)
+        discipline = await add(
+            "disciplines", name=f"Дисциплина {number}", department_id=chair
+        )
         return group, discipline
 
     selected = await catalog(admin.department_id, "FILTER-A")
@@ -47,10 +58,15 @@ async def scheduled_checks(workflow, db_session):
             discipline_id=discipline,
             semester_id=period if period is not None else semester["id"],
             status="InProgress",
-            scheduled_date=datetime.combine(day, at) if day is not None else None,
+            scheduled_date=datetime.combine(day, time.min if day == start else at)
+            if day is not None
+            else None,
             scheduled_time=at,
         )
 
+    # This row passes every condition except the text search.
+    unmatched = await catalog(admin.department_id, "UNRELATED")
+    await add_check(*unmatched, start, time(10))
     last = await add_check(*selected, end, time(23, 59, 59))
     tie_a = await add_check(*selected, start, time(12))
     tie_b = await add_check(*selected, start, time(12))
@@ -68,8 +84,9 @@ async def scheduled_checks(workflow, db_session):
             "period_id": semester["id"],
             "faculty_id": admin.faculty_id,
             "department_id": department_key(admin.department_id),
-            "search": "FILTER",
+            "search": "fIlTeR",
         },
+        "raw_department": admin.department_id,
         "other_faculty": other_faculty,
         "date_from": start.isoformat(),
         "date_to": end.isoformat(),
@@ -78,7 +95,9 @@ async def scheduled_checks(workflow, db_session):
     }
 
 
-async def test_admin_checks_combines_filters_before_pagination(client, scheduled_checks):
+async def test_admin_checks_combines_filters_before_pagination(
+    client, scheduled_checks
+):
     params = {
         **scheduled_checks["params"],
         "date_from": scheduled_checks["date_from"],
@@ -86,7 +105,9 @@ async def test_admin_checks_combines_filters_before_pagination(client, scheduled
     }
     expected = scheduled_checks["in_range"]
     for offset in (0, 2, 4):
-        response = await client.get(CHECKS_URL, params={**params, "offset": offset, "limit": 2})
+        response = await client.get(
+            CHECKS_URL, params={**params, "offset": offset, "limit": 2}
+        )
         assert response.status_code == 200, response.text
         result = response.json()
         assert result["total"] == len(expected)
@@ -100,12 +121,16 @@ async def test_admin_checks_combines_filters_before_pagination(client, scheduled
     assert mismatch.json()["items"] == []
 
 
-async def test_admin_checks_sort_unscheduled_first_and_keep_equal_times_stable(client, scheduled_checks):
+async def test_admin_checks_sort_unscheduled_first_and_keep_equal_times_stable(
+    client, scheduled_checks
+):
     params = scheduled_checks["params"]
     expected = scheduled_checks["ordered"]
     # The chosen limit puts the equal-time checks on different pages.
     for offset in (0, 2, 4, 6):
-        response = await client.get(CHECKS_URL, params={**params, "offset": offset, "limit": 2})
+        response = await client.get(
+            CHECKS_URL, params={**params, "offset": offset, "limit": 2}
+        )
         assert response.status_code == 200, response.text
         result = response.json()
         assert result["total"] == len(expected)
@@ -122,4 +147,29 @@ async def test_admin_checks_rejects_reversed_date_range(client, scheduled_checks
         },
     )
     assert response.status_code == 422
-    assert response.json()["detail"] == "Дата начала периода не может быть позже даты окончания"
+    assert (
+        response.json()["detail"]
+        == "Дата начала периода не может быть позже даты окончания"
+    )
+
+
+@pytest.mark.parametrize("bound", ["date_from", "date_to"])
+async def test_admin_checks_single_date_bound(client, scheduled_checks, bound):
+    params = {**scheduled_checks["params"], bound: scheduled_checks[bound]}
+    ordered = scheduled_checks["ordered"]
+    expected = ordered[2:] if bound == "date_from" else ordered[1:-1]
+    response = await client.get(CHECKS_URL, params=params)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["total"] == len(expected)
+    assert [row["id"] for row in result["items"]] == expected
+
+
+async def test_admin_checks_rejects_raw_department_id(client, scheduled_checks):
+    params = {
+        **scheduled_checks["params"],
+        "department_id": scheduled_checks["raw_department"],
+    }
+    response = await client.get(CHECKS_URL, params=params)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Выберите кафедру из справочника"
