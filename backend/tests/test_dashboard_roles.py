@@ -4,41 +4,59 @@ from sqlalchemy import insert
 from app.db.queries import current_semester, one
 from app.db.tables import metadata
 from app.modules.departments.units import department_key
-from app.modules.users.identity import DEMO_PREFIX, find_user
+from app.modules.users.identity import DEMO_PREFIX, ROLE_NAMES, find_user
 
 
 @pytest.fixture
 async def dashboard_data(workflow, db_session):
     async def add(table, **values):
-        result = await db_session.execute(insert(metadata.tables[table]).values(**values))
+        result = await db_session.execute(
+            insert(metadata.tables[table]).values(**values)
+        )
         return result.inserted_primary_key[0]
 
     dean = await find_user(db_session, external_id=DEMO_PREFIX + "rod")
     faculty = dean.faculty_id
     department = workflow["hod"].department_id
-    other_department = await add("departments", name="Кафедра аудита", faculty_id=faculty)
+    other_department = await add(
+        "departments", name="Кафедра аудита", faculty_id=faculty
+    )
     other_faculty = await add("faculties", faculty_name="Факультет аудита")
-    foreign_department = await add("departments", name="Чужая кафедра", faculty_id=other_faculty)
+    foreign_department = await add(
+        "departments", name="Чужая кафедра", faculty_id=other_faculty
+    )
 
     current = (await current_semester(db_session))["id"]
     # Use an empty semester so that demo checks cannot affect the expected totals.
-    semester = (await one(
-        db_session, "SELECT id FROM semesters WHERE id<>:current ORDER BY id DESC LIMIT 1",
-        current=current,
-    ))["id"]
+    semester = (
+        await one(
+            db_session,
+            "SELECT s.id FROM semesters s WHERE s.id<>:current "
+            "AND NOT EXISTS (SELECT 1 FROM testing t WHERE t.semester_id=s.id) "
+            "ORDER BY s.id DESC LIMIT 1",
+            current=current,
+        )
+    )["id"]
 
     async def add_group(chair, number):
-        program = await add("study_programs", name=f"Программа {number}", department_id=chair)
+        program = await add(
+            "study_programs", name=f"Программа {number}", department_id=chair
+        )
         return await add("study_groups", group_number=number, study_program_id=program)
 
     async def add_check(group, chair, subject, *, status="Completed", period=semester):
         discipline = await add("disciplines", name=subject, department_id=chair)
         await add(
-            "testing", group_id=group, discipline_id=discipline, semester_id=period, status=status
+            "testing",
+            group_id=group,
+            discipline_id=discipline,
+            semester_id=period,
+            status=status,
         )
 
     main_group = await add_group(department, "AUDIT-101")
-    await add_check(main_group, department, "Базы данных")
+    # Scope follows the group's program, even for a discipline taught elsewhere.
+    await add_check(main_group, foreign_department, "Базы данных")
     await add_check(main_group, department, "Алгоритмы")
 
     cancelled_group = await add_group(department, "AUDIT-102")
@@ -52,24 +70,60 @@ async def dashboard_data(workflow, db_session):
     await add_check(foreign_group, foreign_department, "Геометрия")
     await db_session.commit()
 
+    actors = {**workflow, "rod": dean}
+    for key, base, extra in (
+        ("department_responsible", "teacher", None),
+        ("student", "guest", None),
+        ("teacher_rod", "teacher", "rod"),
+        ("rod_lpr", "rod", "lpr"),
+    ):
+        roles = [base, extra] if extra else [key]
+        actors[key] = actors[base].model_copy(
+            update={
+                "roles": [ROLE_NAMES[r] for r in roles],
+                "roleSlugs": roles,
+                "roleSlug": roles[0],
+                "role": ROLE_NAMES[roles[0]],
+            }
+        )
+
     return {
         "semester": semester,
-        "actors": {**workflow, "rod": dean},
+        "actors": actors,
         "faculty": faculty,
         "other_faculty": other_faculty,
         "department": department_key(department),
     }
 
 
-@pytest.mark.parametrize("role", ["admin", "lpr", "rod", "hod", "teacher"])
-async def test_dashboard_scopes_and_aggregates_checks_by_role(client, workflow, dashboard_data, role):
+@pytest.mark.parametrize(
+    "role",
+    [
+        "admin",
+        "lpr",
+        "rod",
+        "hod",
+        "teacher",
+        "department_responsible",
+        "teacher_rod",
+        "rod_lpr",
+    ],
+)
+async def test_dashboard_scopes_and_aggregates_checks_by_role(
+    client, workflow, dashboard_data, role
+):
     workflow["actor"] = dashboard_data["actors"][role]
-    response = await client.get("/api/dashboard", params={"period_id": dashboard_data["semester"]})
+    response = await client.get(
+        "/api/dashboard", params={"period_id": dashboard_data["semester"]}
+    )
     assert response.status_code == 200, response.text
 
-    if role in {"admin", "lpr"}:
-        expected = {dashboard_data["faculty"]: (2, 3), dashboard_data["other_faculty"]: (1, 1)}
-    elif role == "rod":
+    if role in {"admin", "lpr", "rod_lpr"}:
+        expected = {
+            dashboard_data["faculty"]: (2, 3),
+            dashboard_data["other_faculty"]: (1, 1),
+        }
+    elif role in {"rod", "teacher_rod"}:
         expected = {dashboard_data["faculty"]: (2, 3)}
     else:
         expected = {dashboard_data["department"]: (1, 2)}
@@ -86,7 +140,25 @@ async def test_dashboard_scopes_and_aggregates_checks_by_role(client, workflow, 
         assert unit["disciplines"]["required"] == 2 * groups
 
 
-async def test_guest_cannot_read_dashboard(client, workflow, dashboard_data):
-    workflow["actor"] = workflow["guest"]
-    response = await client.get("/api/dashboard", params={"period_id": dashboard_data["semester"]})
+@pytest.mark.parametrize(
+    "role,missing",
+    [
+        ("guest", None),
+        ("student", None),
+        ("rod", "faculty_id"),
+        ("hod", "department_id"),
+        ("teacher", "department_id"),
+        ("department_responsible", "department_id"),
+    ],
+)
+async def test_dashboard_denies_invalid_scope(
+    client, workflow, dashboard_data, role, missing
+):
+    actor = dashboard_data["actors"][role]
+    if missing:
+        actor = actor.model_copy(update={missing: None})
+    workflow["actor"] = actor
+    response = await client.get(
+        "/api/dashboard", params={"period_id": dashboard_data["semester"]}
+    )
     assert response.status_code == 403
