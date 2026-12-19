@@ -7,7 +7,12 @@ from app.core.time import MOSCOW
 from app.db.queries import execute, one, rows
 from app.modules.departments.units import department_id as chair_id
 from app.modules.groups.service import group_rows
-from app.modules.testing.schemas import AgreementSave, AssignmentsSave, ParticipationSave
+from app.modules.testing.schemas import (
+    AgreementSave,
+    AssignmentsSave,
+    ParticipationRead,
+    ParticipationSave,
+)
 from app.modules.testing.service import PLANNERS, check, checks, scope
 from app.modules.users.identity import MANAGER_ROLES, Actor, Session, require_role
 
@@ -75,6 +80,41 @@ async def eligible(period_id: int, db: Session, actor: Actor, offset: int = 0, l
     )
 
 
+@router.get("/workflow/participation")
+async def get_participation(
+    group_id: int, period_id: int, db: Session, actor: Actor
+) -> ParticipationRead:
+    group = await one(
+        db,
+        """SELECT p.department_id chair,d.faculty_id FROM study_groups g
+        JOIN study_programs p ON p.id=g.study_program_id
+        JOIN departments d ON d.id=p.department_id WHERE g.id=:id""",
+        id=group_id,
+    )
+    scope(actor, group)
+    key = dict(g=group_id, s=period_id)
+    decisions = await rows(
+        db,
+        """SELECT selected_group_id,reason FROM group_participation_decisions
+        WHERE recommended_group_id=:g AND semester_id=:s ORDER BY decided_at DESC,id DESC LIMIT 1""",
+        **key,
+    )
+    result = ParticipationRead(group_id=group_id, period_id=period_id, participates=None)
+    if decisions:
+        result.participates = decisions[0]["selected_group_id"] == group_id
+        result.reason = decisions[0]["reason"]
+        if result.participates:
+            disciplines = await rows(
+                db,
+                """SELECT discipline_id FROM testing WHERE group_id=:g AND semester_id=:s
+                AND discipline_id IS NOT NULL AND LOWER(COALESCE(status,'')) NOT IN ('cancelled','canceled')
+                ORDER BY id LIMIT 2""",
+                **key,
+            )
+            result.discipline_ids = [r["discipline_id"] for r in disciplines]
+    return result
+
+
 @router.put("/workflow/participation")
 async def participation(data: ParticipationSave, db: Session, actor: Actor):
     await editable(db, data.period_id)
@@ -106,7 +146,9 @@ async def participation(data: ParticipationSave, db: Session, actor: Actor):
     for t in existing:
         if t["discipline_id"] not in data.discipline_ids:
             await execute(db, "DELETE FROM testing WHERE id=:i", i=t["id"])
-    for d in set(data.discipline_ids) - {t["discipline_id"] for t in existing}:
+    for d in data.discipline_ids:
+        if any(t["discipline_id"] == d for t in existing):
+            continue
         await execute(
             db,
             "INSERT INTO testing(group_id,semester_id,discipline_id,status) VALUES(:g,:s,:d,'Planned')",

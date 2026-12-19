@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Page, { Notice } from "@/components/Page";
 import Button from "@/components/button/Button";
 import Dropdown from "@/components/dropdown/Dropdown";
@@ -8,6 +8,13 @@ import ScheduleSubmission from "./ScheduleSubmission";
 import { useList, usePeriod, useAction } from "@/lib/hooks";
 import { Department, Discipline, Group, KnowledgeTest, statuses, User } from "@/lib/types";
 import { request, download } from "@/lib/api";
+
+type Participation = {
+  participates: boolean | null;
+  reason: string | null;
+  discipline_ids: number[];
+};
+
 export default function PlanningPage({
   mode,
 }: {
@@ -29,7 +36,7 @@ export default function PlanningPage({
   const [group, setGroup] = useState(""),
     [first, setFirst] = useState(""),
     [second, setSecond] = useState(""),
-    [participates, setParticipates] = useState(true),
+    [participates, setParticipates] = useState<boolean | null>(null),
     [reason, setReason] = useState("");
   const [testId, setTestId] = useState(""),
     [teachers, setTeachers] = useState<number[]>([]),
@@ -61,6 +68,48 @@ export default function PlanningPage({
     dates: "Согласование дат",
     schedule: "Составление графика",
   };
+  const selectionRequest = useRef<AbortController | null>(null);
+  const [loadState, setLoadState] = useState<"idle" | "pending" | "slow">("idle");
+  const loading = loadState !== "idle";
+  const [loadError, setLoadError] = useState("");
+
+  function applySelection(id: string, decision?: Participation) {
+    setGroup(id);
+    setParticipates(decision?.participates ?? null);
+    setReason(decision?.participates != null ? decision.reason ?? "" : "");
+    const ids = decision?.participates ? decision.discipline_ids : [];
+    setFirst(String(ids[0] ?? ""));
+    setSecond(String(ids[1] ?? ""));
+  }
+
+  async function selectGroup(id: string) {
+    selectionRequest.current?.abort();
+    setLoadError("");
+    setLoadState(id ? "pending" : "idle");
+    if (!id) return applySelection("");
+    const controller = new AbortController();
+    selectionRequest.current = controller;
+    const timer = setTimeout(() => {
+      if (controller.signal.aborted) return;
+      applySelection(id);
+      setLoadState("slow");
+    }, 200);
+    try {
+      const result = await request<Participation>(
+        `/workflow/participation?group_id=${id}&period_id=${periods.id}`,
+        "GET", undefined, controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      applySelection(id, result);
+    } catch {
+      if (controller.signal.aborted) return;
+      applySelection(id);
+      setLoadError("Не удалось загрузить решение группы");
+    } finally {
+      clearTimeout(timer);
+      if (!controller.signal.aborted) setLoadState("idle");
+    }
+  }
   async function saveSelection() {
     await request("/workflow/participation", "PUT", {
       group_id: Number(group),
@@ -93,7 +142,7 @@ export default function PlanningPage({
           onChange={(value) => {
             periods.setId(value);
             setTestId("");
-            setGroup("");
+            void selectGroup("");
           }}
           options={periods.data.map((row) => ({
             value: String(row.id),
@@ -104,8 +153,10 @@ export default function PlanningPage({
       {["groups", "disciplines"].includes(mode) && (
         <form
           className="form-grid"
+          aria-busy={loading}
           onSubmit={(event) => {
             event.preventDefault();
+            if (loading || participates === null) return;
             action.run(saveSelection);
           }}
         >
@@ -115,14 +166,8 @@ export default function PlanningPage({
               aria-label="Рекомендованная группа"
               required
               value={group}
-              onChange={(event) => {
-                setGroup(event.target.value);
-                const existing = active.filter(
-                  (row) => row.group_id === Number(event.target.value),
-                );
-                setFirst(String(existing[0]?.discipline_id || ""));
-                setSecond(String(existing[1]?.discipline_id || ""));
-              }}
+              disabled={eligible.loading || action.busy}
+              onChange={(event) => void selectGroup(event.target.value)}
             >
               <option value="">Выберите…</option>
               {eligible.data.map((row) => (
@@ -132,62 +177,73 @@ export default function PlanningPage({
               ))}
             </select>
           </label>
+          {loadError && (
+            <div role="alert">
+              {loadError} <button type="button" onClick={() => selectGroup(group)}>Повторить</button>
+            </div>
+          )}
           <label>
             Участие
             <select
-              value={String(participates)}
-              onChange={(event) =>
-                setParticipates(event.target.value === "true")
-              }
+              required
+              inert={loading}
+              disabled={!group || loadState === "slow" || !!loadError}
+              value={participates === null ? "" : String(participates)}
+              onChange={(event) => setParticipates(event.target.value === "true")}
             >
+              <option value="" disabled>
+                {loadState === "slow" ? "Загрузка решения…" : "Решение не принято"}
+              </option>
               <option value="true">Участвует</option>
               <option value="false">Не участвует</option>
             </select>
           </label>
-          {participates && (
-            <>
-              <label>
-                Первая дисциплина
-                <select
-                  aria-label="Первая дисциплина"
-                  required
-                  value={first}
-                  onChange={(event) => setFirst(event.target.value)}
-                >
-                  <option value="">Выберите…</option>
-                  {disciplines.data.map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {row.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Вторая дисциплина
-                <select
-                  aria-label="Вторая дисциплина"
-                  required
-                  value={second}
-                  onChange={(event) => setSecond(event.target.value)}
-                >
-                  <option value="">Выберите…</option>
-                  {disciplines.data.map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {row.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
+          <label>
+            Первая дисциплина
+            <select
+              aria-label="Первая дисциплина"
+              inert={loading}
+              disabled={!participates}
+              required
+              value={participates ? first : ""}
+              onChange={(event) => setFirst(event.target.value)}
+            >
+              <option value="">{participates ? "Выберите…" : "—"}</option>
+              {disciplines.data.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Вторая дисциплина
+            <select
+              aria-label="Вторая дисциплина"
+              inert={loading}
+              disabled={!participates}
+              required
+              value={participates ? second : ""}
+              onChange={(event) => setSecond(event.target.value)}
+            >
+              <option value="">{participates ? "Выберите…" : "—"}</option>
+              {disciplines.data.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>
             Комментарий
             <input
+              inert={loading}
+              disabled={participates === null}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
             />
           </label>
-          <button className="btn btn-blue" disabled={action.busy}>
+          <button className="btn btn-blue" inert={loading} disabled={action.busy || participates === null}>
             Сохранить выбор
           </button>
         </form>
