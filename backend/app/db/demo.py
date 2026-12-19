@@ -83,13 +83,16 @@ async def seed_demo(db):
             u=users["teacher"],
         )
     year = position // 2 - (position % 2 == 0) - 1
+    first_tid = None
+    first_group = None
     for i in range(1, 4):
+        group_name = f"{year % 100:02}1-10{i}"
         gid = (
             await execute(
                 db,
                 """INSERT INTO study_groups(group_number,study_program_id,is_active,education_level)
             VALUES (:n,:p,1,'bachelor')""",
-                n=f"{year % 100:02}1-10{i}",
+                n=group_name,
                 p=program,
             )
         ).lastrowid
@@ -141,9 +144,37 @@ async def seed_demo(db):
                     r=rid,
                 )
             ).lastrowid
+            if first_tid is None:
+                first_tid = tid
+                first_group = group_name
             await execute(
                 db,
                 "INSERT INTO testing_teacher_approval(testing_id,teacher_id,status) VALUES(:t,:u,'approved')",
                 t=tid,
                 u=users["teacher"],
             )
+    if first_tid is not None:
+        await execute(
+            db,
+            """INSERT INTO workflow_notifications
+            (recipient_user_id, testing_id, type, title, message, created_at)
+            VALUES (:u, :t, 'testing_assigned', 'Назначена проверка', :msg, UTC_TIMESTAMP(6))""",
+            u=users["teacher"],
+            t=first_tid,
+            msg=(
+                f"Вам назначена проверка группы {first_group} по дисциплине «Базы данных». "
+                "Проверьте дату и согласуйте время."
+            ),
+        )
+        await execute(
+            db,
+            """INSERT INTO workflow_notifications
+            (recipient_department_id, testing_id, type, title, message, created_at)
+            VALUES (:d, :t, 'testing_approved', 'Преподаватель подтвердил время', :msg, UTC_TIMESTAMP(6))""",
+            d=dep,
+            t=first_tid,
+            msg=(
+                f"Демо Преподаватель подтвердил(а) время проверки группы {first_group} "
+                "по дисциплине «Базы данных»."
+            ),
+        )
