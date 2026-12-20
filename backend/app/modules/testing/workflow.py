@@ -1,14 +1,26 @@
-from datetime import timedelta
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException
 
 from app.api.common import editable, page, record
 from app.core.time import MOSCOW
-from app.db.queries import execute, one, rows
+from app.db.queries import execute, lock_plan, one, rows
 from app.modules.departments.units import department_id as chair_id
 from app.modules.groups.service import group_rows
-from app.modules.testing.schemas import AgreementSave, AssignmentsSave, ParticipationSave
-from app.modules.testing.service import PLANNERS, check, checks, scope
+from app.modules.testing.schemas import (
+    AgreementSave,
+    AssignmentSave,
+    AssignmentsSave,
+    ParticipationSave,
+)
+from app.modules.testing.service import (
+    PLANNERS,
+    check,
+    check_collision,
+    checks,
+    scope,
+    validate_testing_dates,
+)
 from app.modules.users.identity import MANAGER_ROLES, Actor, Session, require_role
 
 router = APIRouter()
@@ -119,6 +131,7 @@ async def participation(data: ParticipationSave, db: Session, actor: Actor):
 
 
 async def mutable(db, actor, tid):
+    await lock_plan(db)
     r = await check(db, actor, tid=tid)
     await editable(db, r["period_id"])
     await one(db, "SELECT id FROM testing WHERE id=:i FOR UPDATE", i=tid)
@@ -127,18 +140,46 @@ async def mutable(db, actor, tid):
     return r
 
 
+def moscow_time(value: datetime) -> datetime:
+    if value.tzinfo:
+        value = value.astimezone(MOSCOW)
+    return value.replace(tzinfo=None, microsecond=0)
+
+
+@router.put("/workflow/testing/{tid}/assignment")
+async def assign(tid: int, data: AssignmentSave, db: Session, actor: Actor):
+    return await _save_assignment(tid, data, db, actor)
+
+
 @router.put("/workflow/testing/{tid}/assignments")
-async def assign(tid: int, data: AssignmentsSave, db: Session, actor: Actor):
+async def save_assignments(tid: int, data: AssignmentsSave, db: Session, actor: Actor):
+    return await _save_assignment(tid, data, db, actor)
+
+
+async def _save_assignment(tid: int, data: AssignmentSave | AssignmentsSave, db, actor):
     r = await mutable(db, actor, tid)
     scope(actor, r)
     from app.modules.users.administration import people
 
-    if not set(data.teacher_ids) <= {
+    if isinstance(data, AssignmentSave):
+        scheduled = moscow_time(data.scheduled_at)
+        start = end = scheduled.date()
+        teacher_ids = [data.teacher_id]
+        if len(r["assignments"]) > 1:
+            raise HTTPException(409, "Для нескольких преподавателей используйте список назначений")
+    else:
+        scheduled = None
+        start, end = data.start_date, data.end_date
+        teacher_ids = data.teacher_ids
+    await validate_testing_dates(db, r["period_id"], start, end)
+    if not set(teacher_ids) <= {
         u["id"] for u in await people(db) if u["role"] == "TEACHER" and u["is_active"]
     }:
         raise HTTPException(422, "Проверьте преподавателей")
+    if scheduled:
+        await check_collision(db, r, teacher_ids, scheduled)
     await execute(db, "DELETE FROM testing_teacher_approval WHERE testing_id=:i", i=tid)
-    for uid in data.teacher_ids:
+    for uid in teacher_ids:
         await execute(
             db,
             "INSERT INTO testing_teacher_approval(testing_id,teacher_id,status) VALUES(:i,:u,'pending')",
@@ -147,17 +188,19 @@ async def assign(tid: int, data: AssignmentsSave, db: Session, actor: Actor):
         )
     await execute(
         db,
-        "UPDATE testing SET scheduled_date=NULL,scheduled_time=NULL,scheduled_pair=NULL,room=:r,selection_period_start=:a,selection_period_end=:b,is_in_person=1 WHERE id=:i",
+        """UPDATE testing SET scheduled_date=:dt,scheduled_time=TIME(:dt),scheduled_pair=NULL,
+        room=:r,selection_period_start=:a,selection_period_end=:b,is_in_person=1 WHERE id=:i""",
         i=tid,
         r=data.room,
-        a=data.start_date,
-        b=data.end_date,
+        dt=scheduled,
+        a=start,
+        b=end,
     )
     if r["report_id"]:
         await execute(
             db,
             "UPDATE reports SET teacher_id=:u WHERE id=:r",
-            u=data.teacher_ids[0],
+            u=teacher_ids[0],
             r=r["report_id"],
         )
     await record(db, actor, "testing.assign", "testing", tid, data.model_dump())
@@ -169,21 +212,22 @@ async def assign(tid: int, data: AssignmentsSave, db: Session, actor: Actor):
 async def agree(tid: int, data: AgreementSave, db: Session, actor: Actor):
     require_role(actor, {"teacher"})
     r = await mutable(db, actor, tid)
-    previous = r["scheduled_at"] + timedelta(hours=3) if r["scheduled_at"] else None
-    dt = data.scheduled_at or previous
-    if dt and dt.tzinfo:
-        dt = dt.astimezone(MOSCOW).replace(tzinfo=None)
-    if data.approved and (
-        not dt
-        or r["start_date"]
-        and dt.date() < r["start_date"]
-        or r["end_date"]
-        and dt.date() > r["end_date"]
-    ):
-        raise HTTPException(422, "Выберите время в назначенном интервале")
     if not data.approved and not data.comment:
         raise HTTPException(422, "Укажите причину отказа")
     if data.approved:
+        previous = moscow_time(r["scheduled_at"].replace(tzinfo=UTC)) if r["scheduled_at"] else None
+        dt = moscow_time(data.scheduled_at) if data.scheduled_at else previous
+        if not dt:
+            raise HTTPException(422, "Выберите время в назначенном интервале")
+        await validate_testing_dates(db, r["period_id"], dt.date())
+        if (r["start_date"] and dt.date() < r["start_date"]) or (
+            r["end_date"] and dt.date() > r["end_date"]
+        ):
+            message = "Выберите время в назначенном интервале"
+            if r["start_date"] and r["end_date"]:
+                message += f" с {r['start_date']:%d.%m.%Y} по {r['end_date']:%d.%m.%Y} (Москва)"
+            raise HTTPException(422, message)
+        await check_collision(db, r, [a["teacher_id"] for a in r["assignments"]], dt)
         if dt != previous:
             await execute(
                 db,
