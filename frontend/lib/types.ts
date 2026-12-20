@@ -270,3 +270,18 @@ export interface PaginatedResponse<T> {
   offset: number;
   limit: number;
 }
+
+export interface WorkflowNotification {
+  id: number;
+  testing_id: number | null;
+  type: string;
+  title: string;
+  message: string;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface NotificationsResponse {
+  items: WorkflowNotification[];
+  unread_count: number;
+}

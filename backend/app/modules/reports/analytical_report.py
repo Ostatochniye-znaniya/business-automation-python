@@ -28,10 +28,12 @@ async def export_analytical_report(db, actor, period_id: int) -> bytes:
         raise HTTPException(404, "Семестр не найден")
     tests = await rows(
         db,
-        f"""SELECT t.id, t.group_id, t.discipline_id, r.assessment_type,
-                   f.id faculty_id, f.faculty_name, p.id program_id,
+        f"""SELECT t.id, t.group_id, g.group_number, t.discipline_id,
+                   subject.name discipline_name, r.assessment_type,
+                   f.id faculty_id, f.faculty_name, d.name department_name, p.id program_id,
                    p.name program_name, p.cypher_of_the_direction program_code, g.education_level
         FROM testing t JOIN study_groups g ON g.id=t.group_id
+        LEFT JOIN disciplines subject ON subject.id=t.discipline_id
         LEFT JOIN study_programs p ON p.id=g.study_program_id
         LEFT JOIN departments d ON d.id=p.department_id
         LEFT JOIN faculties f ON f.id=d.faculty_id
@@ -41,6 +43,21 @@ async def export_analytical_report(db, actor, period_id: int) -> bytes:
     )
     if not tests:
         raise HTTPException(422, "В выбранном семестре нет завершённых ведомостей")
+    # Keep multiple teachers out of the statement join so each check is counted once.
+    teachers = defaultdict(list)
+    for row in await rows(
+        db,
+        f"""SELECT t.id, u.name
+        FROM testing t
+        LEFT JOIN testing_teacher_approval a ON a.testing_id=t.id
+        LEFT JOIN reports r ON r.id=t.report_id
+        JOIN users u ON u.id=COALESCE(a.teacher_id, r.teacher_id)
+        WHERE {COMPLETED} AND (a.testing_id IS NULL OR a.status='approved')
+        ORDER BY t.id, u.name, u.id""",
+        period=period_id,
+    ):
+        if row["name"]:
+            teachers[row["id"]].append(row["name"])
     grade_rows = await rows(
         db,
         f"""SELECT t.id, s.student_number, s.result_value grade, 'testing' source
@@ -108,12 +125,18 @@ async def export_analytical_report(db, actor, period_id: int) -> bytes:
             outcomes.append(StudentOutcome(number, status, marks.get("interim"), result))
         report.add(
             ReportCheck(
+                testing_id=test["id"],
                 group_id=test["group_id"],
+                group_number=test["group_number"],
                 discipline_id=test["discipline_id"],
+                discipline_name=test["discipline_name"],
+                teachers=tuple(teachers[test["id"]]),
                 faculty_id=test["faculty_id"],
                 faculty_name=test["faculty_name"],
                 program_id=test["program_id"],
-                program_name=" ".join(filter(None, (test["program_code"], test["program_name"]))),
+                program_name=test["program_name"] or "",
+                program_code=test["program_code"],
+                department_name=test["department_name"],
                 kind=assessment_type(test["assessment_type"]),
                 education_level=test["education_level"],
             ),

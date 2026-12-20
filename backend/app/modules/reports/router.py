@@ -23,6 +23,7 @@ from app.modules.results.roster import (
     stored_grades,
     verify_numbering,
 )
+from app.modules.testing.notifications import notify
 from app.modules.testing.service import check, checks
 from app.modules.users.identity import (
     DEAN_ROLES,
@@ -360,6 +361,56 @@ async def review(rid: int, version: str, data: ReviewSave, db: Session, actor: A
     else:
         raise HTTPException(409, "Проверьте статус отчёта")
     await record(db, actor, "py.review", "report", rid, dict(version=version, **data.model_dump()))
+    if r["teacher_id"]:
+        if version == "electronic" and data.approved:
+            await notify(
+                db,
+                user_id=r["teacher_id"],
+                testing_id=r["id"],
+                type="report_approved",
+                title="Электронный отчёт принят",
+                message=(
+                    f"Электронный отчёт по группе {r['group_name']} "
+                    f"(«{r['discipline_name']}») принят."
+                ),
+            )
+        elif version == "electronic":
+            await notify(
+                db,
+                user_id=r["teacher_id"],
+                testing_id=r["id"],
+                type="report_rejected",
+                title="Электронный отчёт возвращён на доработку",
+                message=(
+                    f"Электронный отчёт по группе {r['group_name']} "
+                    f"(«{r['discipline_name']}») возвращён на доработку. "
+                    f"Замечание: {data.comment}"
+                ),
+            )
+        elif version == "paper" and data.approved:
+            await notify(
+                db,
+                user_id=r["teacher_id"],
+                testing_id=r["id"],
+                type="paper_report_approved",
+                title="Бумажный отчёт принят",
+                message=(
+                    f"Сдача бумажного отчёта по группе {r['group_name']} "
+                    f"(«{r['discipline_name']}») подтверждена."
+                ),
+            )
+        elif version == "paper":
+            await notify(
+                db,
+                user_id=r["teacher_id"],
+                testing_id=r["id"],
+                type="paper_report_rejected",
+                title="Замечания по бумажному отчёту",
+                message=(
+                    f"По бумажному отчёту группы {r['group_name']} "
+                    f"(«{r['discipline_name']}») есть замечания: {data.comment}"
+                ),
+            )
     await db.commit()
     return dict(id=rid)
 
