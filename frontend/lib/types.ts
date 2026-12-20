@@ -159,6 +159,7 @@ export type Order = {
 
 export type Summary = {
   id: number;
+  faculty_id: number;
   name: string;
   groups: { required: number; actual: number };
   disciplines: { required: number; actual: number };
@@ -169,6 +170,32 @@ export type Summary = {
     paper_with_issues: number;
   };
   all_submitted: boolean;
+};
+
+type Attendance = {
+  passed: number;
+  absent: number;
+  not_admitted: number;
+};
+
+export type GroupStatistics = Attendance & {
+  id: number;
+  name: string;
+  student_count: number;
+  check_count: number;
+  checks: (Attendance & {
+    id: number;
+    discipline_name: string;
+  })[];
+};
+
+export type FacultyStatistics = {
+  programs: {
+    id: number;
+    name: string;
+    code: string | null;
+    groups: GroupStatistics[];
+  }[];
 };
 
 export type AccessRequest = {

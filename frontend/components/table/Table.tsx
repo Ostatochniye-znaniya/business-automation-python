@@ -15,9 +15,10 @@ interface TableProps<T> {
   columns: Column<T>[];
   data: T[];
   style?: React.CSSProperties;
+  renderDetails?: (row: T) => React.ReactNode;
 }
 
-const Table = <T,>({ columns, data, style }: TableProps<T>) => {
+const Table = <T,>({ columns, data, style, renderDetails }: TableProps<T>) => {
   const [sortColumn, setSortColumn] = useState<number | null>(null);
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
 
@@ -73,29 +74,41 @@ const Table = <T,>({ columns, data, style }: TableProps<T>) => {
           </tr>
         </thead>
         <tbody>
-          {sortedData.map((row, rowIndex) => (
-            <tr key={rowIndex}>
-              {columns.map((col, colIndex) => {
-                const rowSpan = col.rowSpan?.(row, rowIndex, sortedData) ?? 1;
-                if (rowSpan === 0) return null;
+          {sortedData.map((row, rowIndex) => {
+            const details = renderDetails?.(row);
+            return (
+              <React.Fragment key={rowIndex}>
+                <tr>
+                  {columns.map((col, colIndex) => {
+                    const rowSpan = col.rowSpan?.(row, rowIndex, sortedData) ?? 1;
+                    if (rowSpan === 0) return null;
 
-                const value =
-                  typeof col.accessor === "function"
-                    ? col.accessor(row)
-                    : (row[col.accessor] as React.ReactNode);
-                return (
-                  <td
-                    key={colIndex}
-                    rowSpan={rowSpan}
-                    className={col.className}
-                    style={col.style}
-                  >
-                    {value}
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
+                    const value =
+                      typeof col.accessor === "function"
+                        ? col.accessor(row)
+                        : (row[col.accessor] as React.ReactNode);
+                    return (
+                      <td
+                        key={colIndex}
+                        rowSpan={rowSpan}
+                        className={col.className}
+                        style={col.style}
+                      >
+                        {value}
+                      </td>
+                    );
+                  })}
+                </tr>
+                {details && (
+                  <tr>
+                    <td colSpan={columns.length} style={{ padding: 0 }}>
+                      {details}
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            );
+          })}
         </tbody>
       </table>
     </div>

@@ -1,0 +1,141 @@
+.statistics {
+  container-type: inline-size;
+}
+
+.details {
+  position: sticky;
+  left: 0;
+  width: calc(100cqi - 2px);
+  padding: 8px 16px;
+  text-align: left;
+  background: var(--background-main-element-c);
+}
+
+.toggle,
+.details summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-blue-font-c);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toggle {
+  width: 100%;
+  padding: 4px 0;
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.details summary {
+  padding: 12px 8px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.details summary::-webkit-details-marker {
+  display: none;
+}
+
+.toggle:hover {
+  text-decoration: underline;
+}
+
+.details summary:hover {
+  background: var(--secondary-divider-bg-c);
+}
+
+.toggle svg,
+.details summary svg {
+  flex-shrink: 0;
+}
+
+.toggle[aria-expanded="true"] svg,
+.details details[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.program + .program {
+  border-top: 1px solid var(--secondary-border-c);
+}
+
+.group {
+  margin-left: 16px;
+  padding-left: 8px;
+  border-left: 2px solid var(--secondary-divider-bg-c);
+}
+
+.group summary {
+  flex-wrap: wrap;
+  color: var(--secondary-font-c);
+  font-weight: 400;
+}
+
+.group summary span {
+  margin-left: 16px;
+}
+
+.details .checks {
+  width: 100%;
+  margin-bottom: 12px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.details .checks :is(td, th) {
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+}
+
+.details .checks th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.details .checks tbody th {
+  font-weight: 400;
+}
+
+.details .checks :is(thead, tfoot) tr {
+  background: var(--background-inner-main-element-c);
+  font-weight: 600;
+}
+
+.details .checks tfoot {
+  color: var(--accent-blue-font-c);
+}
+
+@container (width < 520px) {
+  .details {
+    padding: 4px;
+  }
+
+  .group {
+    margin-left: 8px;
+    padding-left: 4px;
+  }
+
+  .group summary span {
+    width: 100%;
+    margin-left: 24px;
+  }
+
+  .details .checks :is(td, th) {
+    padding: 6px 2px;
+  }
+
+  .details .checks tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.3fr;
+  }
+
+  .details .checks th:first-child {
+    grid-column: 1 / -1;
+    text-align: center;
+  }
+}
