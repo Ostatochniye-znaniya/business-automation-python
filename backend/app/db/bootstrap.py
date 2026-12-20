@@ -1,4 +1,4 @@
-"""Initialize an empty local MySQL database from the EF schema snapshot."""
+"""Initialize a local EF snapshot and apply additive Python migrations."""
 
 import asyncio
 
@@ -24,7 +24,7 @@ def create_schema(connection: Connection) -> None:
 
 
 async def main():
-    from app.db.schema import verify_schema
+    from app.db.schema import verify_migration, verify_schema
     from app.db.session import engine
 
     settings = get_settings()
@@ -40,6 +40,11 @@ async def main():
         async with engine.begin() as connection:
             if not await connection.run_sync(lambda conn: inspect(conn).get_table_names()):
                 await connection.run_sync(create_schema)
+            else:
+                await verify_migration(connection)
+                await connection.run_sync(
+                    metadata.tables["group_course_overrides"].create, checkfirst=True
+                )
             await verify_schema(connection)
     finally:
         await engine.dispose()

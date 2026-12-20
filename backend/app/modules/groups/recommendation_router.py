@@ -3,9 +3,11 @@ from collections import defaultdict
 from fastapi import APIRouter, HTTPException
 
 from app.api.common import editable, manager, page, record
+from app.core.time import moscow_today
 from app.db.queries import execute, one, rows
 from app.modules.groups.recommendation_schemas import RecommendationSave
-from app.modules.groups.service import group_rows
+from app.modules.groups.schemas import CourseSave
+from app.modules.groups.service import group_course, group_rows
 from app.modules.periods.service import calendar
 from app.modules.testing.service import checks
 from app.modules.users.identity import Actor, Session
@@ -23,6 +25,7 @@ async def group_overview(
     study_program_id: int | None = None,
     academic_year: str | None = None,
     semester: int | None = None,
+    period_id: int | None = None,
 ):
     manager(actor)
     periods = await calendar(db)
@@ -32,6 +35,22 @@ async def group_overview(
         if (not academic_year or s["academic_year"] == academic_year)
         and (not semester or s["semester"] == semester)
     ]
+    if period_id is None and len(selected) == 1:
+        period_id = selected[0]
+    if period_id is not None and period_id not in periods:
+        raise HTTPException(404, "Семестр не найден")
+    course_year = academic_year if selected else None
+    overrides = {}
+    if period_id is not None:
+        course_year = periods[period_id]["academic_year"]
+        overrides = {
+            row["group_id"]: row["course"]
+            for row in await rows(
+                db,
+                "SELECT group_id,course FROM group_course_overrides WHERE semester_id=:sid",
+                sid=period_id,
+            )
+        }
     groups = [
         g
         for g in await group_rows(db)
@@ -52,10 +71,45 @@ async def group_overview(
             dict(period_id=r["period_id"], version=r["version"], recommended=True)
         )
     for g in groups:
+        override = overrides.get(g["id"])
         g.update(
-            enrolled_period_ids=selected, recommendations=recs[g["id"]], testings=tests[g["id"]]
+            course_period_id=period_id,
+            course_overridden=override is not None,
+            course=override
+            if override is not None
+            else group_course(g["admission_year"], course_year),
+            enrolled_period_ids=selected,
+            recommendations=recs[g["id"]],
+            testings=tests[g["id"]],
         )
     return page(groups, offset, limit)
+
+
+@router.put("/groups/{group_id}/course")
+async def save_course(group_id: int, data: CourseSave, db: Session, actor: Actor):
+    """Set a semester-specific course or restore automatic calculation with null."""
+    manager(actor)
+    await editable(db, data.period_id, planning=True)
+    period = (await calendar(db))[data.period_id]
+    if period["status"] == "CLOSED" or period["end_date"] < moscow_today():
+        raise HTTPException(409, "Семестр закрыт")
+    await one(db, "SELECT id FROM study_groups WHERE id=:g AND is_active=1 FOR UPDATE", g=group_id)
+    key = dict(g=group_id, s=data.period_id)
+    if data.course is None:
+        await execute(
+            db, "DELETE FROM group_course_overrides WHERE group_id=:g AND semester_id=:s", **key
+        )
+    else:
+        await execute(
+            db,
+            """INSERT INTO group_course_overrides(group_id,semester_id,course)
+            VALUES(:g,:s,:course) ON DUPLICATE KEY UPDATE course=:course""",
+            **key,
+            course=data.course,
+        )
+    await record(db, actor, "py.course", "group", group_id, data.model_dump())
+    await db.commit()
+    return data
 
 
 @router.put("/recommendations")

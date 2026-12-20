@@ -93,6 +93,14 @@ async def seed_demo(db):
                 p=program,
             )
         ).lastrowid
+        await execute(
+            db,
+            """INSERT INTO audit_logs(created_at,actor_name,action,entity_type,entity_id,new_state)
+            VALUES (UTC_TIMESTAMP(6),'Demo','py.group','study_group',:g,
+                JSON_OBJECT('admission_year',:y,'study_form','full_time'))""",
+            g=str(gid),
+            y=year,
+        )
         for j, name in enumerate(("Иванова Анна", "Петров Павел", "Смирнова Софья")):
             uid = (
                 users["student"]

@@ -73,14 +73,7 @@ async def programs(db: Session, actor: Actor, offset: int = 0, limit: int = 100)
 @router.get("/groups")
 async def groups(db: Session, actor: Actor, offset: int = 0, limit: int = 100):
     staff(actor)
-    data = await group_rows(db)
-    attrs = await latest(db, "py.group")
-    for item in data:
-        extra = attrs.get(item["id"], {})
-        for key in ("external_id", "admission_year", "period_ids"):
-            if key in extra:
-                item[key] = extra[key]
-    return page(data, offset, limit)
+    return page(await group_rows(db), offset, limit)
 
 
 @router.get("/students")
