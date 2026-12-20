@@ -12,13 +12,17 @@ class OrderCreate(BaseModel):
     semester: Literal["Весна", "Осень"]
     date: Date | None = None
     draft: bool = False
+    status: Literal["draft", "project", "issued"] | None = None
     period_id: int | None = Field(default=None, gt=0)
+    paper_reports_required: bool | None = None
     details: dict[str, str] = Field(default_factory=dict, max_length=30)
 
     @model_validator(mode="after")
     def infer_draft(self):
         self.number = self.number or None
-        self.draft = self.draft or not self.number or not self.date
+        if self.status is None:
+            self.status = "draft" if self.draft else "issued" if self.number and self.date else "draft"
+        self.draft = self.status == "draft"
         self.details = {k: v for k, v in self.details.items() if v and not k.startswith("__")}
         for key, value in self.details.items():
             if key in {"bossMethod", "bossControl"} and len(value) > 200:

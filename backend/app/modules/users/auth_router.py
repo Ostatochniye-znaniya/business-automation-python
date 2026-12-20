@@ -61,6 +61,7 @@ def public_user(actor):
         full_name=actor.full_name,
         email=actor.email,
         role=role,
+        role_slugs=actor.roleSlugs,
         department_id=actor.faculty_id
         if role in {"DEPARTMENT_HEAD", "DEPARTMENT_RESPONSIBLE"}
         else department_key(actor.department_id),
