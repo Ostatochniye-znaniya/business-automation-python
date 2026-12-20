@@ -403,16 +403,6 @@ Table(
 )
 
 Table(
-    "group_course_overrides",
-    metadata,
-    Column("group_id", mysql.INTEGER(), ForeignKey("study_groups.id"), primary_key=True),
-    Column("semester_id", mysql.INTEGER(), ForeignKey("semesters.id"), primary_key=True),
-    Column("course", mysql.INTEGER(), nullable=False),
-    CheckConstraint("course > 0", name="CK_group_course_positive"),
-    mysql_charset="utf8mb4",
-)
-
-Table(
     "study_program_disciplines",
     metadata,
     Column(

@@ -7,7 +7,7 @@ from app.core.time import moscow_today
 from app.db.queries import execute, one, rows
 from app.modules.groups.recommendation_schemas import RecommendationSave
 from app.modules.groups.schemas import CourseSave
-from app.modules.groups.service import group_course, group_rows
+from app.modules.groups.service import course_overrides, group_course, group_rows
 from app.modules.periods.service import calendar
 from app.modules.testing.service import checks
 from app.modules.users.identity import Actor, Session
@@ -43,14 +43,7 @@ async def group_overview(
     overrides = {}
     if period_id is not None:
         course_year = periods[period_id]["academic_year"]
-        overrides = {
-            row["group_id"]: row["course"]
-            for row in await rows(
-                db,
-                "SELECT group_id,course FROM group_course_overrides WHERE semester_id=:sid",
-                sid=period_id,
-            )
-        }
+        overrides = await course_overrides(db, period_id)
     groups = [
         g
         for g in await group_rows(db)
@@ -94,19 +87,6 @@ async def save_course(group_id: int, data: CourseSave, db: Session, actor: Actor
     if period["status"] == "CLOSED" or period["end_date"] < moscow_today():
         raise HTTPException(409, "Семестр закрыт")
     await one(db, "SELECT id FROM study_groups WHERE id=:g AND is_active=1 FOR UPDATE", g=group_id)
-    key = dict(g=group_id, s=data.period_id)
-    if data.course is None:
-        await execute(
-            db, "DELETE FROM group_course_overrides WHERE group_id=:g AND semester_id=:s", **key
-        )
-    else:
-        await execute(
-            db,
-            """INSERT INTO group_course_overrides(group_id,semester_id,course)
-            VALUES(:g,:s,:course) ON DUPLICATE KEY UPDATE course=:course""",
-            **key,
-            course=data.course,
-        )
     await record(db, actor, "py.course", "group", group_id, data.model_dump())
     await db.commit()
     return data

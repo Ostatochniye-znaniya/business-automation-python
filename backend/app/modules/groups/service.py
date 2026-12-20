@@ -1,3 +1,5 @@
+import json
+
 from app.api.common import latest
 from app.db.queries import rows
 from app.modules.departments.units import department_key
@@ -19,6 +21,21 @@ async def group_rows(db):
             item["period_ids"] = extra["period_ids"]
         item["department_id"] = department_key(item.pop("chair"))
     return data
+
+
+async def course_overrides(db, period_id: int) -> dict[int, int | None]:
+    events = await rows(
+        db,
+        """SELECT a.entity_id, a.new_state
+        FROM audit_logs a JOIN (
+            SELECT MAX(id) AS id FROM audit_logs
+            WHERE action='py.course' AND entity_type='group'
+              AND JSON_EXTRACT(IF(JSON_VALID(new_state), new_state, NULL), '$.period_id')=:period_id
+            GROUP BY entity_id
+        ) latest_course ON latest_course.id=a.id""",
+        period_id=period_id,
+    )
+    return {int(event["entity_id"]): json.loads(event["new_state"])["course"] for event in events}
 
 
 def group_course(admission_year: int | None, academic_year: str | None) -> int | None:
