@@ -44,6 +44,11 @@ body {
   font-size: 20px;
   font-weight: 700;
 }
+.page-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .page-body {
   padding: 24px;
   display: flex;

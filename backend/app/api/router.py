@@ -9,6 +9,7 @@ from app.modules.periods.router import router as periods_router
 from app.modules.reports.router import router as documents_router
 from app.modules.results.router import router as statements_router
 from app.modules.testing.admin_router import router as checks_router
+from app.modules.testing.notifications import router as notifications_router
 from app.modules.testing.workflow import router as workflow_router
 from app.modules.users.administration import router as administration_router
 from app.modules.users.auth_router import router as auth_router
@@ -20,6 +21,7 @@ for routes in (
     periods_router,
     catalog_router,
     checks_router,
+    notifications_router,
     recommendations_router,
     dashboard_router,
     workflow_router,
