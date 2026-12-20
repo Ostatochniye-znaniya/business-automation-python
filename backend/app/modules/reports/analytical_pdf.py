@@ -50,13 +50,14 @@ def distribution(result: CheckResult) -> str:
     if kind is None:
         return "Форма контроля не указана"
     if kind == AssessmentType.CREDIT:
-        parts = [f"Зачтено — {result.marks[1]}", f"не зачтено — {result.marks[0]}"]
+        lines = [f"Зачтено — {result.marks[1]}", f"Не зачтено — {result.marks[0]}"]
     else:
         parts = [f"«{grade}» — {result.marks[grade]}" for grade in reversed(GRADES[kind])]
+        lines = [", ".join(parts[:2]), ", ".join(parts[2:])]
     missing = result.participants - result.marks.total()
     if missing:
-        parts.append(f"без корректной оценки — {missing}")
-    return ", ".join(parts)
+        lines.append(f"без корректной оценки — {missing}")
+    return "\n".join(lines)
 
 
 def conclusions(report: Analysis) -> list[str]:
@@ -131,6 +132,9 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
     section = ParagraphStyle("Section", parent=heading)
     lead = ParagraphStyle("Lead", parent=body, keepWithNext=True)
     cell = ParagraphStyle("Cell", parent=body, fontSize=9, leading=12)
+    detail_cell = ParagraphStyle(
+        "DetailCell", parent=cell, fontSize=8, leading=10, embeddedHyphenation=1
+    )
     toc = TableOfContents()
     toc.levelStyles = [ParagraphStyle("Contents", parent=body, leading=22, leftIndent=0)]
     toc.dotsMinLevel = 0
@@ -138,8 +142,8 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
     def p(value, style=body):
         return Paragraph(escape(str(value)).replace("\n", "<br/>"), style)
 
-    def table(headers, rows, widths):
-        data = [[p(value, cell) for value in row] for row in [headers, *rows]]
+    def table(headers, rows, widths, *, style=cell, padding=6):
+        data = [[p(value, style) for value in row] for row in [headers, *rows]]
         result = LongTable(data, colWidths=widths, repeatRows=1, hAlign="LEFT", splitInRow=1)
         result.setStyle(
             TableStyle(
@@ -153,6 +157,8 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
                     ),
                     ("LINEBELOW", (0, 0), (-1, -1), 0.35, colors.HexColor("#c8d3df")),
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), padding),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), padding),
                     ("TOPPADDING", (0, 0), (-1, -1), 5),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                 ]
@@ -172,8 +178,7 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
         p(f"Календарные границы семестра — {interval(period.start_date, period.end_date)}"),
     ]
     if order:
-        number = f" № {order.number}" if order.number else ""
-        story.append(p(f"Приказ{number} от {order.date:%d.%m.%Y}"))
+        story.append(p(f"Приказ {order.reference}"))
     if order and order.testing_start and order.testing_end:
         story.append(
             p(f"Даты тестирования по приказу — {interval(order.testing_start, order.testing_end)}")
@@ -181,6 +186,11 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
     else:
         story.append(p("Даты тестирования по приказу не указаны."))
     data = report.overall
+    basis = (
+        f"Основанием для проведения проверки служит приказ университета {order.reference}."
+        if order
+        else "В системе отсутствует утверждённый приказ за выбранный семестр."
+    )
     story.extend(
         [
             PageBreak(),
@@ -189,14 +199,19 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
             Spacer(1, 18),
             p("Введение", section),
             p(
-                f"Отчёт охватывает проверки остаточных знаний (ПОЗ) за период «{period.name}». "
-                f"Для сравнения использованы доступные результаты промежуточной аттестации (ПА) "
-                f"за предыдущий семестр «{period.previous_term}»."
+                f"Настоящий отчёт содержит результаты проверки остаточных знаний (ПОЗ) "
+                f"обучающихся Московского политехнического университета за период «{period.name}». "
+                f"{basis}"
             ),
             p(
-                f"В анализ вошли только завершённые ведомости. Их количество — {data.checks.total()}. "
-                f"Число студентов по спискам групп — {len(data.students)}. "
-                "В таблице 4 для каждой проверки указаны преподаватели, явка и распределение оценок."
+                "Цель проверки — оценить, в какой мере обучающиеся сохранили знания по ранее "
+                "изученным дисциплинам. Результаты ПОЗ сопоставляются с доступными результатами "
+                f"промежуточной аттестации (ПА) за предыдущий семестр «{period.previous_term}»."
+            ),
+            p(
+                f"В анализ включены только завершённые ведомости. Количество ведомостей — "
+                f"{data.checks.total()}, численность обучающихся по спискам групп — {len(data.students)}. "
+                "Сведения по образовательным программам, кафедрам и учебным группам приведены в таблице 4."
             ),
             PageBreak(),
         ]
@@ -362,12 +377,22 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
     for faculty in faculties:
         story.append(p(faculty.name, heading))
         details = []
-        for result in faculty.results:
+        for result in sorted(
+            faculty.results,
+            key=lambda item: (
+                item.check.program_label.casefold(),
+                item.check.group_number or "",
+                (item.check.discipline_name or "").casefold(),
+            ),
+        ):
             check = result.check
             details.append(
                 [
                     check.testing_id or "—",
                     check.group_number or f"№ {check.group_id}",
+                    check.program_code or "—",
+                    check.program_name or "—",
+                    check.department_name or "—",
                     check.discipline_name or f"№ {check.discipline_id}",
                     "\n".join(check.teachers) or "Не указаны",
                     ASSESSMENT_LABELS.get(check.kind, "Не указана"),
@@ -375,12 +400,14 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
                     distribution(result),
                 ]
             )
-        details.sort(key=lambda row: (row[1], row[2].casefold()))
         story.append(
             table(
                 [
                     "№ ПОЗ",
                     "Группа",
+                    "Шифр направления",
+                    "Образовательная\nпрограмма",
+                    "Кафедра",
                     "Дисциплина",
                     "Преподаватели",
                     "Форма контроля",
@@ -388,7 +415,9 @@ def analytical_pdf(period: ReportPeriod, order: ReportOrder | None, report: Anal
                     "Распределение результатов ПОЗ",
                 ],
                 details,
-                [48, 67, 145, 157, 89, 66, 183],
+                [36, 46, 64, 138, 85, 90, 107, 60, 45, 84],
+                style=detail_cell,
+                padding=3,
             )
         )
     story.append(

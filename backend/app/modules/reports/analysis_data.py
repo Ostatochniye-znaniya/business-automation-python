@@ -29,6 +29,12 @@ class ReportOrder:
     testing_start: date | None
     testing_end: date | None
 
+    @property
+    def reference(self) -> str:
+        number = (self.number or "").strip().removeprefix("№").strip()
+        suffix = f" № {number}" if number else ""
+        return f"от {self.date:%d.%m.%Y}{suffix}"
+
 
 @dataclass(frozen=True)
 class ReportCheck:
@@ -44,6 +50,14 @@ class ReportCheck:
     group_number: str = ""
     discipline_name: str = ""
     teachers: tuple[str, ...] = ()
+    program_code: str | None = None
+    department_name: str | None = None
+
+    @property
+    def program_label(self) -> str:
+        return (
+            " ".join(filter(None, (self.program_code, self.program_name))) or "Программа не указана"
+        )
 
 
 @dataclass(frozen=True)
@@ -145,7 +159,7 @@ class Analysis:
         faculty.coverage.add(check, outcomes)
         faculty.results.append(CheckResult.from_outcomes(check, outcomes))
         if check.kind is not None:
-            faculty.program_names[check.program_id] = check.program_name or "Программа не указана"
+            faculty.program_names[check.program_id] = check.program_label
             comparison = faculty.comparisons.setdefault(
                 (check.program_id, check.kind), Comparison()
             )

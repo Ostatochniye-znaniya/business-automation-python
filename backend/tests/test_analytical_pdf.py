@@ -5,7 +5,13 @@ from pypdf import PdfReader
 
 from app.core.enums import AssessmentType, ParticipationStatus
 from app.db.queries import execute, rows
-from app.modules.reports.analysis_data import Analysis, ReportCheck, ReportPeriod, StudentOutcome
+from app.modules.reports.analysis_data import (
+    Analysis,
+    ReportCheck,
+    ReportOrder,
+    ReportPeriod,
+    StudentOutcome,
+)
 from app.modules.reports.analytical_pdf import analytical_pdf, conclusions, distribution
 
 
@@ -39,6 +45,7 @@ def test_report_counts_students_once_and_lists_actual_pages_in_contents():
     pages = [
         page.extract_text(extraction_mode="layout") for page in PdfReader(BytesIO(output)).pages
     ]
+    assert "отсутствует утверждённый приказ" in pages[1]
     expected = [
         "Введение",
         "Таблица 1. Студенты и участие в проверках",
@@ -52,6 +59,18 @@ def test_report_counts_students_once_and_lists_actual_pages_in_contents():
         entry = next(line for line in pages[1].splitlines() if line.startswith(heading))
         page_number = int(entry.split()[-1])
         assert heading in pages[page_number - 1]
+
+
+def test_introduction_repeats_order_reference_from_cover():
+    period = ReportPeriod("Осень 2026", "2026/2027", 1, date(2026, 9, 1), date(2027, 1, 31))
+    order = ReportOrder("№ 579-ОД", date(2026, 9, 15), None, None)
+    report = Analysis()
+    report.add(ReportCheck(1, 1, None, None, None, "", None), [])
+    pdf = PdfReader(BytesIO(analytical_pdf(period, order, report)))
+    for page in pdf.pages[:2]:
+        text = " ".join(page.extract_text().split())
+        assert "от 15.09.2026 № 579-ОД" in text
+    assert "Основанием для проведения проверки" in " ".join(pdf.pages[1].extract_text().split())
 
 
 def test_distribution_keeps_missing_marks_separate_from_failures():
@@ -136,6 +155,13 @@ async def test_summary_lists_approved_teachers_once_per_completed_check(
     assert "2 из 6" in text
     assert "100,00% (2 из 2)" in text
     assert text.count(first["group_number"]) == 2
+    details = text.rsplit("Таблица 4.", 1)[-1]
+    assert "Шифр направления" in details
+    assert "Образовательная программа" in details
+    assert "Кафедра" in details
+    assert details.count("09.03.04") == 2
+    assert details.count("Программная инженерия") == 2
+    assert details.count("Информационные системы") == 2
     assert first["name"] in text and second["name"] in text
     assert text.count(workflow["teacher"].full_name) == 2
     assert "Соколов" in text and "Орлов" not in text
