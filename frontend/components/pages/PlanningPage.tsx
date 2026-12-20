@@ -51,6 +51,18 @@ export default function PlanningPage({
       list.find((row) => row.id === id)?.full_name ||
       "—";
   const active = tests.data.filter((row) => row.status !== "CANCELLED");
+  const tableRows = mode === "teachers"
+    ? active.flatMap((test) => {
+        if (!test.assignments?.length) return [test];
+        return test.assignments.map((assignment) => ({
+          ...test,
+          teacher_id: assignment.teacher_id,
+          scheduled_at: assignment.agreement_status === "AGREED" ? assignment.scheduled_at : null,
+          agreement_status: assignment.agreement_status,
+          agreement_comment: assignment.agreement_comment,
+        }));
+      })
+    : active;
   const eligibleTeachers = useList<User>(
     testId && (mode === "teachers" || mode === "schedule") ? `/workflow/testing/${testId}/eligible-teachers` : null,
   );
@@ -193,7 +205,7 @@ export default function PlanningPage({
         </form>
       )}
       <Table
-        data={active}
+        data={tableRows}
         columns={[
           {
             header: "Группа",
@@ -205,7 +217,7 @@ export default function PlanningPage({
           },
           {
             header: "Преподаватель",
-            accessor: (row) => row.assignments?.length
+            accessor: (row) => mode !== "teachers" && row.assignments?.length
               ? row.assignments.map((item) => name(users.data, item.teacher_id)).join(", ")
               : name(users.data, row.teacher_id),
           },
@@ -221,7 +233,10 @@ export default function PlanningPage({
           { header: "Аудитория", accessor: (row) => row.room || "—" },
           {
             header: "Согласование",
-            accessor: (row) => statuses[row.agreement_status],
+            accessor: (row) =>
+              mode === "teachers" && row.assignments?.length && row.agreement_status === "REJECTED"
+                ? "Отказ"
+                : statuses[row.agreement_status],
           },
           {
             header: "Комментарий",
