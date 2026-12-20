@@ -75,7 +75,7 @@ def order_pdf(order) -> bytes:
         ),
         paragraph("ПРИКАЗЫВАЮ:", "command"),
         paragraph(
-            f"1. Провести проверку остаточных знаний обучающихся в форме тестирования по дисциплинам, освоенным в {previous_semester} семестре {previous_year} учебного года, в период с {day('testingStartDate')} по {day('testingEndDate')}."
+            f"1. Провести проверку остаточных знаний обучающихся в форме тестирования по дисциплинам, освоенным в {previous_semester} семестре {previous_year} учебного года, в период с {day('preparationStartDate')} по {day('checkSummaryDate')}."
         ),
         paragraph(
             "2. Утвердить рекомендации по организации и проведению проверки остаточных знаний обучающихся Университета (Приложение № 1)."
