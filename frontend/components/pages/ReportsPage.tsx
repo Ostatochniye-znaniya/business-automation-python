@@ -9,7 +9,7 @@ import Pagination from "@/components/pagination/Pagination";
 import Modal from "@/components/modal/Modal";
 import Dropzone from "@/components/dropzone/Dropzone";
 import { useUser } from "@/contexts/UserContext";
-import { useAction, useList, usePeriod } from "@/lib/hooks";
+import { useAction, useList, useOrderCalendar, usePeriod } from "@/lib/hooks";
 import {
   Department,
   Discipline,
@@ -19,6 +19,7 @@ import {
 } from "@/lib/types";
 import { download, request } from "@/lib/api";
 import ResultsEditor from "./ResultsEditor";
+import OrderDeadlines, { LoadError } from "./OrderDeadlines";
 import styles from "./ReportsPage.module.css";
 
 type ReportDecision = {
@@ -71,9 +72,13 @@ export default function ReportsPage() {
     manager = isManager(userData),
     reviewer = manager || userData?.role === "DEPARTMENT_HEAD",
     teacher = userData?.role === "TEACHER";
-  const periods = usePeriod(),
+  const periods = usePeriod({ syncUrl: teacher }),
     units = useList<Department>("/departments"),
     disciplines = useList<Discipline>("/disciplines");
+  const calendar = useOrderCalendar(teacher ? periods.id : "");
+  const deadlines = teacher && periods.selected && (
+    <OrderDeadlines calendar={calendar} reportsOnly />
+  );
   const [faculty, setFaculty] = useState(""),
     [department, setDepartment] = useState(""),
     [discipline, setDiscipline] = useState(""),
@@ -225,10 +230,11 @@ export default function ReportsPage() {
       }
     >
       <Notice text={action.notice} error={action.failed} />
-      <Notice
-        text={periods.error || units.error || disciplines.error || rows.error}
-        error
-      />
+      {periods.error ? (
+        <LoadError text="Не удалось загрузить семестры." retry={periods.reload} />
+      ) : (
+        <Notice text={units.error || disciplines.error || rows.error} error />
+      )}
       <div className="filter-grid">
         <Dropdown
           label="Семестр"
@@ -303,6 +309,7 @@ export default function ReportsPage() {
           />
         )}
       </div>
+      {deadlines}
       {manager && periods.selected && (
         <div className="policy-setting">
           <label>
@@ -505,6 +512,7 @@ export default function ReportsPage() {
               {teacher && (
                 <section className={styles.section} aria-label="Управление отчётом">
                   <h3>Управление отчётом</h3>
+                  {deadlines}
                   <div className={styles.teacherActions}>
                   <Button
                     title="Создать карточку"

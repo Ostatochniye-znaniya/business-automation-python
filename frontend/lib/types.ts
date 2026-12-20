@@ -18,6 +18,19 @@ export interface Period {
   status: string;
   paper_reports_required: boolean;
 }
+export interface OrderCalendar {
+  period_id: number;
+  order_id: number | null;
+  status: "Сроки утверждены" | "Сроки не утверждены";
+  preparation_start_date: string | null;
+  preparation_end_date: string | null;
+  testing_start_date: string | null;
+  testing_end_date: string | null;
+  analysis_end_date: string | null;
+  electronic_report_deadline: string | null;
+  paper_reports_required: boolean | null;
+  paper_report_deadline: string | null;
+}
 export const closureReasons = {
   RESULTS_INCOMPLETE: "Ведомость не завершена",
   ELECTRONIC_NOT_APPROVED: "Электронный отчёт не принят",
