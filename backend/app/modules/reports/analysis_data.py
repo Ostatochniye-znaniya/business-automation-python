@@ -40,6 +40,10 @@ class ReportCheck:
     program_name: str
     kind: AssessmentType | None
     education_level: str | None = None
+    testing_id: int | None = None
+    group_number: str = ""
+    discipline_name: str = ""
+    teachers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,26 @@ class StudentOutcome:
     participation: ParticipationStatus | None
     interim: str | float | None = None
     result: str | float | None = None
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    check: ReportCheck
+    total: int
+    participants: int
+    marks: Counter[int]
+
+    @classmethod
+    def from_outcomes(cls, check: ReportCheck, outcomes: list[StudentOutcome]) -> "CheckResult":
+        marks = Counter()
+        participants = 0
+        for row in outcomes:
+            if row.participation != ParticipationStatus.PASSED:
+                continue
+            participants += 1
+            if check.kind is not None and (mark := grade_value(row.result, check.kind)) is not None:
+                marks[int(mark)] += 1
+        return cls(check, len(outcomes), participants, marks)
 
 
 @dataclass
@@ -102,6 +126,7 @@ class Comparison:
 @dataclass
 class FacultyResults:
     name: str
+    results: list[CheckResult] = field(default_factory=list)
     coverage: Coverage = field(default_factory=Coverage)
     comparisons: dict[tuple[int | None, AssessmentType], Comparison] = field(default_factory=dict)
     program_names: dict[int | None, str] = field(default_factory=dict)
@@ -118,6 +143,7 @@ class Analysis:
         )
         self.overall.add(check, outcomes)
         faculty.coverage.add(check, outcomes)
+        faculty.results.append(CheckResult.from_outcomes(check, outcomes))
         if check.kind is not None:
             faculty.program_names[check.program_id] = check.program_name or "Программа не указана"
             comparison = faculty.comparisons.setdefault(
