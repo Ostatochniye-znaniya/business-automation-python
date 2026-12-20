@@ -7,6 +7,7 @@ from app.core.time import MOSCOW
 from app.db.queries import execute, one, rows
 from app.modules.departments.units import department_id as chair_id
 from app.modules.groups.service import group_rows
+from app.modules.testing.notifications import notify
 from app.modules.testing.schemas import AgreementSave, AssignmentsSave, ParticipationSave
 from app.modules.testing.service import PLANNERS, check, checks, scope
 from app.modules.users.identity import MANAGER_ROLES, Actor, Session, require_role
@@ -137,6 +138,14 @@ async def assign(tid: int, data: AssignmentsSave, db: Session, actor: Actor):
         u["id"] for u in await people(db) if u["role"] == "TEACHER" and u["is_active"]
     }:
         raise HTTPException(422, "Проверьте преподавателей")
+    existing_teachers = {
+        row["teacher_id"]
+        for row in await rows(
+            db, "SELECT teacher_id FROM testing_teacher_approval WHERE testing_id=:i", i=tid
+        )
+    }
+    period_changed = r["start_date"] != data.start_date or r["end_date"] != data.end_date
+    room_changed = (r["room"] or "") != data.room
     await execute(db, "DELETE FROM testing_teacher_approval WHERE testing_id=:i", i=tid)
     for uid in data.teacher_ids:
         await execute(
@@ -160,6 +169,44 @@ async def assign(tid: int, data: AssignmentsSave, db: Session, actor: Actor):
             u=data.teacher_ids[0],
             r=r["report_id"],
         )
+    period_text = f"{data.start_date:%d.%m.%Y}–{data.end_date:%d.%m.%Y}"
+    for uid in data.teacher_ids:
+        if uid not in existing_teachers:
+            await notify(
+                db,
+                user_id=uid,
+                testing_id=tid,
+                type="testing_assigned",
+                title="Назначена проверка",
+                message=(
+                    f"Вам назначена проверка группы {r['group_name']} по дисциплине "
+                    f"«{r['discipline_name']}». Период выбора времени: {period_text}, ауд. {data.room}."
+                ),
+            )
+        elif period_changed:
+            await notify(
+                db,
+                user_id=uid,
+                testing_id=tid,
+                type="testing_period_updated",
+                title="Изменился период проверки",
+                message=(
+                    f"Для проверки группы {r['group_name']} по дисциплине «{r['discipline_name']}» "
+                    f"обновлён период выбора времени: {period_text}, ауд. {data.room}."
+                ),
+            )
+        elif room_changed:
+            await notify(
+                db,
+                user_id=uid,
+                testing_id=tid,
+                type="testing_delivery_changed",
+                title="Изменилась аудитория проверки",
+                message=(
+                    f"Для проверки группы {r['group_name']} по дисциплине «{r['discipline_name']}» "
+                    f"указана аудитория {data.room}."
+                ),
+            )
     await record(db, actor, "testing.assign", "testing", tid, data.model_dump())
     await db.commit()
     return await check(db, actor, tid=tid)
@@ -204,6 +251,65 @@ async def agree(tid: int, data: AgreementSave, db: Session, actor: Actor):
         c=data.comment,
         a="approved" if data.approved else "rejected",
     )
+    if not data.approved:
+        await notify(
+            db,
+            department_id=r["chair"],
+            testing_id=tid,
+            type="testing_rejected",
+            title="Преподаватель отклонил время",
+            message=(
+                f"{actor.full_name} отклонил(а) проверку группы {r['group_name']} "
+                f"по дисциплине «{r['discipline_name']}». Причина: {data.comment}"
+            ),
+        )
+    else:
+        slot_text = dt.strftime("%d.%m.%Y %H:%M")
+        if dt != previous:
+            notif_type = "testing_time_selected" if previous is None else "testing_time_changed"
+            notif_title = (
+                "Преподаватель выбрал время проверки"
+                if previous is None
+                else "Изменилось время проверки"
+            )
+            await notify(
+                db,
+                department_id=r["chair"],
+                testing_id=tid,
+                type=notif_type,
+                title=notif_title,
+                message=(
+                    f"{actor.full_name} выбрал(а) время проверки группы {r['group_name']} "
+                    f"по дисциплине «{r['discipline_name']}»: {slot_text}."
+                ),
+            )
+            for assignment in r["assignments"]:
+                other_id = assignment["teacher_id"]
+                if other_id != actor.id:
+                    await notify(
+                        db,
+                        user_id=other_id,
+                        testing_id=tid,
+                        type=notif_type,
+                        title=notif_title,
+                        message=(
+                            f"{actor.full_name} указал(а) время проверки группы {r['group_name']} "
+                            f"по дисциплине «{r['discipline_name']}»: {slot_text}. "
+                            "Согласуйте назначение."
+                        ),
+                    )
+        else:
+            await notify(
+                db,
+                department_id=r["chair"],
+                testing_id=tid,
+                type="testing_approved",
+                title="Преподаватель подтвердил время",
+                message=(
+                    f"{actor.full_name} подтвердил(а) время проверки группы {r['group_name']} "
+                    f"по дисциплине «{r['discipline_name']}» ({slot_text})."
+                ),
+            )
     await record(db, actor, "testing.agreement", "testing", tid, data.model_dump())
     await db.commit()
     return await check(db, actor, tid=tid)
