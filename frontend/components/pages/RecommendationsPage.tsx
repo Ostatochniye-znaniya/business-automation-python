@@ -69,7 +69,8 @@ function CourseEditor({
             type="number"
             name="course"
             min={1}
-            max={2147483647}
+            max={6}
+            step={1}
             required
             defaultValue={group.course ?? ""}
             disabled={action.busy}
@@ -382,13 +383,15 @@ export default function RecommendationsPage() {
                   title="История"
                   color="btn-blue"
                   onClick={() =>
-                    action.run(async () =>
-                      setHistory({
-                        name: row.name,
-                        rows: await getAll<History>(
-                          `/recommendations/history?group_id=${row.id}`,
-                        ),
-                      }),
+                    action.run(
+                      async () =>
+                        setHistory({
+                          name: row.name,
+                          rows: await getAll<History>(
+                            `/recommendations/history?group_id=${row.id}`,
+                          ),
+                        }),
+                      "",
                     )
                   }
                 />
@@ -397,13 +400,7 @@ export default function RecommendationsPage() {
             sortFn: (a, b) => a.name.localeCompare(b.name),
           },
           {
-            header: (
-              <>
-                Обучение
-                <br />
-                {reference?.name}
-              </>
-            ),
+            header: <span title={reference?.name}>Обучение</span>,
             style: { minWidth: "20em" },
             accessor: (row) => {
               if (reference && row.course_period_id !== reference.id) return "…";

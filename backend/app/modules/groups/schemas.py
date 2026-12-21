@@ -58,7 +58,7 @@ class GroupTestingSummary(BaseModel):
 class CourseSave(BaseModel):
     model_config = ConfigDict(extra="forbid")
     period_id: int = Field(gt=0)
-    course: int | None = Field(gt=0, le=2147483647, strict=True)
+    course: int | None = Field(gt=0, le=6, strict=True)
 
 
 class GroupTestingOverview(StudyGroupRead):
