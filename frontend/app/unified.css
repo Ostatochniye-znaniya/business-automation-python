@@ -1,6 +1,6 @@
 /* One shared gap for every page and both sidebar states. */
 :root {
-  --recommendation-column-width: 180px;
+  --recommendation-column-width: 190px;
   --shell-gap: 8px;
 }
 * {
@@ -121,30 +121,32 @@ input[type="checkbox"] {
 .action-toast {
   position: fixed;
   top: 24px;
-  right: 24px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 1000;
   max-width: min(420px, calc(100vw - 32px));
   padding: 14px 18px;
-  border: 1px solid var(--secondary-border-c);
-  border-left: 4px solid var(--alert-success-c);
+  border: none;
   border-radius: 10px;
-  background: var(--background-main-element-c);
-  color: var(--secondary-font-c);
+  background: var(--alert-success-c);
+  color: #0b2e1b;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
   font-size: 14px;
+  font-weight: 600;
   animation: action-toast-in 180ms ease-out;
 }
 .action-toast.error {
-  border-left-color: var(--alert-error-c);
+  background: var(--alert-error-c);
+  color: #4a0b10;
 }
 @keyframes action-toast-in {
   from {
     opacity: 0;
-    transform: translateY(-8px);
+    transform: translate(-50%, -8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate(-50%, 0);
   }
 }
 .row-actions {
@@ -305,24 +307,16 @@ input[type="checkbox"] {
 
 .recommendation-periods {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.recommendation-previous-cell .recommendation-periods {
   flex-wrap: nowrap;
   gap: 8px;
-}
-.recommendation-previous-cell .recommendation-period {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 8px;
 }
 .recommendation-period {
   display: grid;
   grid-template-columns: 1fr auto;
+  flex: 1 0 var(--recommendation-column-width);
   gap: 8px;
   min-width: var(--recommendation-column-width);
-  padding: 10px;
+  padding: 8px;
   border: 1px solid var(--border-color, #a0a0a0);
   border-radius: 8px;
 }
