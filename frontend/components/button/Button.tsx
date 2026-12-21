@@ -9,6 +9,7 @@ interface ButtonProps {
   disabled?: boolean;
   children?: React.ReactNode;
   style?: React.CSSProperties;
+  className?: string;
 }
 
 const Button: React.FC<ButtonProps> = ({
@@ -18,13 +19,16 @@ const Button: React.FC<ButtonProps> = ({
   disabled,
   children,
   style,
+  className,
 }) => {
   return (
     <button
       type="button"
+      title={title}
+      aria-label={children ? title : undefined}
       onClick={onClick}
       disabled={disabled}
-      className={`btn ${color}`}
+      className={`btn ${color}${className ? ` ${className}` : ""}`}
       style={style}
     >
       {children ? children : title}

@@ -6,6 +6,7 @@ import Table from "@/components/table/Table";
 import Dropdown from "@/components/dropdown/Dropdown";
 import Button from "@/components/button/Button";
 import Modal from "@/components/modal/Modal";
+import { ListChecks, ListX } from "lucide-react";
 import { useAction, useList, usePeriod } from "@/lib/hooks";
 import { Department, Period, statuses, isManager } from "@/lib/types";
 import { useUser } from "@/contexts/UserContext";
@@ -117,7 +118,7 @@ export default function RecommendationsPage() {
     [history, setHistory] = useState<{ name: string; rows: History[] } | null>(
       null,
     );
-  const action = useAction(),
+  const action = useAction(4000),
     { userData } = useUser();
   const canManage = isManager(userData);
   useEffect(() => {
@@ -178,8 +179,30 @@ export default function RecommendationsPage() {
   return (
     <Page title="Списки рекомендуемых групп">
       <Notice text={error} error />
-      <Notice text={action.notice} error={action.failed} />
-      <div className="filter-grid">
+      {action.notice && (
+        <div
+          className={`action-toast${action.failed ? " error" : ""}`}
+          role={action.failed ? "alert" : "status"}
+        >
+          {action.notice}
+        </div>
+      )}
+      <section className="recommendation-filters">
+        <div className="recommendation-filters-head">
+          <h2>Фильтры</h2>
+          <Button
+            title="Сбросить фильтры"
+            color="btn-blue"
+            onClick={() => {
+              setFaculty("");
+              setProgram("");
+              setYear("");
+              setSemester("");
+              setSearch("");
+            }}
+          />
+        </div>
+        <div className="recommendation-filter-grid">
         <Dropdown
           label="Факультет / институт"
           options={units.data
@@ -251,7 +274,8 @@ export default function RecommendationsPage() {
           value={periods.id}
           onChange={periods.setId}
         />
-      </div>
+        </div>
+      </section>
       <p className="notice">
         Относительно {contextYear} учебного года
         {contextSemester && `, ${contextSemester}-го семестра`}. Отметки
@@ -259,51 +283,90 @@ export default function RecommendationsPage() {
         назначено / проведено, ◐ — проводится, × — нет назначения. Наведите на
         отметку для подробностей.
       </p>
-      <div className="row-actions">
-        <Button
-          title="Сбросить фильтры"
-          color="btn-blue"
-          onClick={() => {
-            setFaculty("");
-            setProgram("");
-            setYear("");
-            setSemester("");
-            setSearch("");
-          }}
-        />
-        <Button
-          title="Выбрать видимые"
-          color="btn-blue"
-          disabled={
-            !canManage ||
-            !reference ||
-            !editable(reference) ||
-            action.busy ||
-            groups.loading
-          }
-          onClick={() => bulk(true)}
-        />
-        <Button
-          title="Снять выбор видимых"
-          color="btn-blue"
-          disabled={
-            !canManage ||
-            !reference ||
-            !editable(reference) ||
-            action.busy ||
-            groups.loading
-          }
-          onClick={() => bulk(false)}
-        />
-        <span role="status">
+      <div className="recommendation-toolbar">
+        <div className="row-actions">
+          <Button
+            title="Сохранить рекомендации"
+            color="btn-blue"
+            disabled={!canManage || !count || action.busy}
+            onClick={() =>
+              action.run(async () => {
+                await request("/recommendations", "PUT", {
+                  changes: Object.values(pending),
+                });
+                setPending({});
+                groups.reload();
+              }, "Рекомендации сохранены.")
+            }
+          />
+          <Button
+            title="Отменить изменения"
+            color="btn-blue"
+            disabled={!count || action.busy}
+            onClick={() => setPending({})}
+          />
+          <Button
+            title="Скачать список CSV"
+            color="btn-blue"
+            disabled={!periods.id || !!count || action.busy}
+            onClick={() =>
+              action.run(() =>
+                download(
+                  `/recommendations/export?period_id=${periods.id}${faculty ? `&faculty_id=${faculty}` : ""}${program ? `&study_program_id=${program}` : ""}`,
+                  "groups.csv",
+                ),
+              )
+            }
+          />
+          <Button
+            title="Обновить данные"
+            color="btn-blue"
+            disabled={!!count || action.busy}
+            onClick={groups.reload}
+          />
+        </div>
+        <div className="row-actions">
+          <Button
+            title="Выбрать видимые"
+            color="btn-blue"
+            className="btn-icon"
+            disabled={
+              !canManage ||
+              !reference ||
+              !editable(reference) ||
+              action.busy ||
+              groups.loading
+            }
+            onClick={() => bulk(true)}
+          >
+            <ListChecks size={20} aria-hidden="true" />
+          </Button>
+          <Button
+            title="Снять выбор видимых"
+            color="btn-blue"
+            className="btn-icon"
+            disabled={
+              !canManage ||
+              !reference ||
+              !editable(reference) ||
+              action.busy ||
+              groups.loading
+            }
+            onClick={() => bulk(false)}
+          >
+            <ListX size={20} aria-hidden="true" />
+          </Button>
+        </div>
+        <span className="recommendation-status" role="status">
           {groups.loading
             ? "Загрузка групп…"
             : `Найдено групп: ${visible.length}`}
           . Несохранённых изменений: {count}
         </span>
       </div>
-      <Table
-        data={visible}
+      <div className="recommendations-table">
+        <Table
+          data={visible}
         columns={[
           {
             header: "Группа",
@@ -365,16 +428,25 @@ export default function RecommendationsPage() {
               );
             },
           },
+          {
+            header: "Всего тестирований",
+            accessor: () => (
+              <span title={`Всего предыдущих тестирований: ${buckets[0].length}`}>
+                {buckets[0].length}
+              </span>
+            ),
+          },
           ...buckets.map((bucket, index) => ({
             header: [
               "Предыдущие тестирования",
               "Текущие тестирования",
               "Планируемые тестирования",
             ][index],
+            className: index === 0 ? "recommendation-previous-cell" : undefined,
             accessor: (group: Overview) => (
               <div className="recommendation-periods">
                 {!bucket.length && "—"}
-                {bucket.map((period) => {
+                {(index === 0 ? bucket.slice(-3) : bucket).map((period) => {
                   const tests = group.testings.filter(
                       (test) => test.period_id === period.id,
                     ),
@@ -459,46 +531,6 @@ export default function RecommendationsPage() {
             ),
           })),
         ]}
-      />
-      <div className="row-actions">
-        <Button
-          title="Сохранить рекомендации"
-          color="btn-blue"
-          disabled={!canManage || !count || action.busy}
-          onClick={() =>
-            action.run(async () => {
-              await request("/recommendations", "PUT", {
-                changes: Object.values(pending),
-              });
-              setPending({});
-              groups.reload();
-            })
-          }
-        />
-        <Button
-          title="Отменить изменения"
-          color="btn-blue"
-          disabled={!count || action.busy}
-          onClick={() => setPending({})}
-        />
-        <Button
-          title="Скачать список CSV"
-          color="btn-blue"
-          disabled={!periods.id || !!count || action.busy}
-          onClick={() =>
-            action.run(() =>
-              download(
-                `/recommendations/export?period_id=${periods.id}${faculty ? `&faculty_id=${faculty}` : ""}${program ? `&study_program_id=${program}` : ""}`,
-                "groups.csv",
-              ),
-            )
-          }
-        />
-        <Button
-          title="Обновить данные"
-          color="btn-blue"
-          disabled={!!count || action.busy}
-          onClick={groups.reload}
         />
       </div>
       {editing && reference && editing.course_period_id === reference.id && (
