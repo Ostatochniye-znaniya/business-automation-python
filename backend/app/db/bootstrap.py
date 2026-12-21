@@ -40,6 +40,9 @@ async def main():
         async with engine.begin() as connection:
             if not await connection.run_sync(lambda conn: inspect(conn).get_table_names()):
                 await connection.run_sync(create_schema)
+            from app.db.order_status_migration import upgrade_order_status
+
+            await upgrade_order_status(connection)
             await verify_schema(connection)
     finally:
         await engine.dispose()

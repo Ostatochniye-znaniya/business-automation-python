@@ -4,6 +4,7 @@ export interface User {
   email: string | null;
   external_id: string | null;
   role: string;
+  role_slugs?: string[];
   department_id: number | null;
   position: string | null;
   is_active: boolean;

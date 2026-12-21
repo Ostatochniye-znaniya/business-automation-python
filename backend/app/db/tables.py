@@ -597,7 +597,7 @@ Table(
     Index("IX_orders_group_id", "group_id"),
     Index("IX_orders_number", "number", unique=True),
     Index("IX_orders_semester_id", "semester_id"),
-    CheckConstraint("(`status` in ('draft','issued'))", name="CK_orders_status"),
+    CheckConstraint("(`status` in ('draft','project','issued'))", name="CK_orders_status"),
     mysql_charset="utf8mb4",
     mysql_collate="utf8mb4_0900_ai_ci",
 )

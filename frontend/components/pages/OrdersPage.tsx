@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
+import { Eye } from "lucide-react";
 import styles from "./OrdersPage.module.css";
 import Page, { Notice } from "@/components/Page";
 import Table from "@/components/table/Table";
@@ -17,6 +18,10 @@ type Order = {
   semester: string;
   date: string | null;
   draft: boolean;
+  status: "draft" | "project" | "issued";
+  has_file?: boolean;
+  imported?: boolean;
+  paper_reports_required?: boolean;
   period_id: number | null;
   details: Record<string, string>;
 };
@@ -27,6 +32,7 @@ const blank = (): Order => ({
   semester: "Осень",
   date: "",
   draft: true,
+  status: "draft",
   period_id: null,
   details: {},
 });
@@ -36,29 +42,32 @@ const officials = [
 ];
 const publishedOrderWarning =
   "Изменения сохранятся в карточке приказа. Утверждённый PDF останется прежним. Продолжить?";
+const statusNames = { draft: "Черновик", project: "Проект", issued: "Утвержден" };
 
 export default function OrdersPage() {
   const orders = useList<Order>("/orders"),
     periods = usePeriod(),
     action = useAction();
   const { userData } = useUser();
-  const isLpr = userData?.role === "LPR";
+  const isLpr = userData?.role === "LPR" || !!userData?.role_slugs?.includes("lpr");
   const [editing, setEditing] = useState<Order | null>(null),
     [search, setSearch] = useState(""),
-    [editingPublished, setEditingPublished] = useState(false);
+    [editingPublished, setEditingPublished] = useState(false),
+    [importFile, setImportFile] = useState<File | null>(null),
+    [importWarning, setImportWarning] = useState("");
   const form = useRef<HTMLFormElement>(null);
-  const isIssued = !!editing?.id && !editing.draft;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const isIssued = editing?.status === "issued";
   const locked = isIssued && !editingPublished;
-  const willSaveDraft =
-    !isIssued && (!editing?.number?.trim() || !editing?.date);
+  const willApprove = isIssued || (isLpr && !!editing?.number?.trim());
+  const willSaveDraft = !willApprove;
+  const requiresGeneratedFields = willApprove && !importFile && !editing?.imported;
   const selectedPeriod = periods.data.find(
     (row) => row.id === editing?.period_id,
   );
-  const paper = locked
-    ? editing?.details.paperReportsRequired === "true"
-    : selectedPeriod?.paper_reports_required;
+  const paper = editing?.paper_reports_required ?? selectedPeriod?.paper_reports_required ?? false;
   const rows = orders.data.filter((row) =>
-    `${row.draft ? "Черновик - " : ""}${row.title} ${row.number || ""} ${row.year}`
+    `${statusNames[row.status]} ${row.title} ${row.number || ""} ${row.year}`
       .toLowerCase()
       .includes(search.toLowerCase()),
   );
@@ -74,7 +83,7 @@ export default function OrdersPage() {
         <td>
           <input
             id={id}
-            required={!willSaveDraft}
+            required={!!requiresGeneratedFields}
             type={type}
             maxLength={type === "text" ? 200 : undefined}
             disabled={locked}
@@ -108,7 +117,7 @@ export default function OrdersPage() {
                   id={"order-" + key}
                   aria-label={label + ": " + caption.toLowerCase()}
                   type="date"
-                  required={!willSaveDraft}
+                  required={!!requiresGeneratedFields}
                   disabled={locked}
                   value={editing.details[key] || ""}
                   onChange={(event) =>
@@ -132,6 +141,8 @@ export default function OrdersPage() {
   function openOrder(row: Order) {
     setEditing({ ...row, details: { ...row.details } });
     setEditingPublished(false);
+    setImportFile(null);
+    setImportWarning("");
   }
 
   function create() {
@@ -141,7 +152,38 @@ export default function OrdersPage() {
       period_id: period?.id || null,
       year: period?.academic_year || "",
       semester: period?.semester === 2 ? "Весна" : "Осень",
+      paper_reports_required: period?.paper_reports_required ?? false,
     });
+    setEditingPublished(false);
+    setImportFile(null);
+    setImportWarning("");
+  }
+
+  async function parseFile(file: File, replace: boolean) {
+    const body = new FormData();
+    body.append("file", file);
+    const parsed = await request<Partial<Order> & { warning?: string }>("/orders/parse", "POST", body);
+    const base = replace && editing ? editing : blank();
+    const details = { ...parsed.details };
+    const eventDate = details.eventsStartDate || parsed.date;
+    const period = eventDate
+      ? periods.data.find((p) => p.start_date <= eventDate && eventDate <= p.end_date)
+      : undefined;
+    setEditing({
+      ...base,
+      ...parsed,
+      details,
+      status: base.status === "issued" ? "issued" : "project",
+      draft: false,
+      period_id: period?.id || base.period_id || periods.selected?.id || null,
+      year: period?.academic_year || base.year || periods.selected?.academic_year || "",
+      semester: period ? (period.semester === 2 ? "Весна" : "Осень") : base.semester,
+      paper_reports_required: replace
+        ? base.paper_reports_required
+        : (period || periods.selected)?.paper_reports_required ?? false,
+    });
+    setImportFile(file);
+    setImportWarning(parsed.warning || "");
     setEditingPublished(false);
   }
 
@@ -150,26 +192,33 @@ export default function OrdersPage() {
       return;
     if (!willSaveDraft && !editing.number?.trim())
       throw new Error("Укажите номер приказа");
-    if (
-      !willSaveDraft &&
-      !isIssued &&
-      !confirm("Сформировать приказ? Утверждённый PDF нельзя будет изменить.")
-    )
-      return;
     const details = { ...editing.details };
     if (!paper) delete details.paperReportDeadline;
-    await request(
-      `/orders${editing.id ? `/${editing.id}` : ""}`,
-      editing.id ? "PUT" : "POST",
-      {
+    const payload = {
         ...editing,
         date: editing.date || null,
-        draft: willSaveDraft,
+        status: willApprove ? "issued" : editing.status,
+        draft: !willApprove && editing.status === "draft",
+        paper_reports_required: paper,
         details,
-      },
-    );
+    };
+    if (importFile) {
+      const body = new FormData();
+      body.append("file", importFile);
+      body.append("payload", JSON.stringify(payload));
+      if (editing.id) body.append("oid", String(editing.id));
+      await request("/orders/import", "POST", body);
+    } else {
+      await request(
+        `/orders${editing.id ? `/${editing.id}` : ""}`,
+        editing.id ? "PUT" : "POST",
+        payload,
+      );
+    }
     setEditing(null);
     setEditingPublished(false);
+    setImportFile(null);
+    setImportWarning("");
     orders.reload();
     periods.reload();
   }
@@ -181,6 +230,8 @@ export default function OrdersPage() {
     ) {
       setEditing(null);
       setEditingPublished(false);
+      setImportFile(null);
+      setImportWarning("");
     }
   }
 
@@ -197,6 +248,23 @@ export default function OrdersPage() {
           title="Сформировать новый приказ"
           color="btn-blue"
           onClick={create}
+        />
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".pdf,application/pdf"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) action.run(() => parseFile(file, false));
+          }}
+        />
+        <Button
+          title="Загрузить приказ из PDF"
+          color="btn-green"
+          disabled={action.busy}
+          onClick={() => fileInput.current?.click()}
         />
       </div>
       <label className="native-field">
@@ -217,9 +285,9 @@ export default function OrdersPage() {
             { header: "№", accessor: (row) => row.number || "—" },
             {
               header: "Название",
-              accessor: (row) =>
-                `${row.draft ? "Черновик - " : ""}${row.title}`,
+              accessor: (row) => row.title,
             },
+            { header: "Статус", accessor: (row) => statusNames[row.status] },
             { header: "Учебный год", accessor: (row) => row.year || "—" },
             { header: "Семестр", accessor: "semester" },
             {
@@ -231,12 +299,17 @@ export default function OrdersPage() {
               header: "",
               accessor: (row) => (
                 <div className="row-actions">
-                  <Button
-                    title="Подробнее"
-                    color="btn-blue"
+                  <button
+                    type="button"
+                    className={`btn btn-blue ${styles.viewButton}`}
+                    aria-label={`Посмотреть приказ ${row.number || row.title}`}
+                    aria-haspopup="dialog"
+                    title="Посмотреть приказ"
                     onClick={() => openOrder(row)}
-                  />
-                  {!row.draft && (
+                  >
+                    <Eye size={20} aria-hidden="true" />
+                  </button>
+                  {row.has_file && (
                     <Button
                       title="Скачать PDF"
                       color="btn-green"
@@ -258,7 +331,7 @@ export default function OrdersPage() {
       )}
       <Modal
         open={!!editing}
-        title={isIssued ? "Информация о приказе" : "Формирование приказа"}
+        title={isIssued ? "Информация о приказе" : "Карточка приказа"}
         onClose={closeEditor}
       >
         {editing && (
@@ -275,17 +348,46 @@ export default function OrdersPage() {
               error={action.failed}
             />
             {!isIssued && (
-              <p className="notice">
-                Если не указать номер приказа или дату, запись сохранится как
-                черновик. Если указать оба значения, будет сформирован приказ.
-              </p>
+              <>
+                <p className="notice">
+                  {willApprove
+                    ? "При сохранении приказ будет утверждён."
+                    : "Отметьте «Проект» для передачи проекта на утверждение ЛПР."}
+                </p>
+                <label className="native-field">
+                  <span>
+                    <input
+                      type="checkbox"
+                      checked={editing.status === "project"}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          status: event.target.checked ? "project" : "draft",
+                        })
+                      }
+                    />{" "}Проект
+                  </span>
+                </label>
+                <label className="native-field">
+                  {importFile ? `Выбран PDF: ${importFile.name}` : "Загрузить PDF в карточку"}
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    disabled={action.busy}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (file) action.run(() => parseFile(file, true));
+                    }}
+                  />
+                </label>
+                {importFile && (
+                  <p className={styles.hint}>
+                    {importWarning || "Проверьте распознанные поля перед сохранением."}
+                  </p>
+                )}
+              </>
             )}
-            <p className={styles.hint}>
-              {paper
-                ? "Требуются электронный и бумажный отчёты."
-                : "Требуется только электронный отчёт."}{" "}
-              Условия сдачи задаются для семестра.
-            </p>
             <table className={styles.parameters}>
               <thead>
                 <tr>
@@ -302,7 +404,7 @@ export default function OrdersPage() {
                     <input
                       id="order-date"
                       type="date"
-                      required={!willSaveDraft}
+                      required={willApprove}
                       disabled={locked}
                       value={editing.date || ""}
                       onChange={(event) =>
@@ -321,7 +423,7 @@ export default function OrdersPage() {
                   <td>
                     <input
                       id="order-number"
-                      required={!willSaveDraft}
+                      required={willApprove}
                       maxLength={50}
                       disabled={locked}
                       value={editing.number || ""}
@@ -369,6 +471,7 @@ export default function OrdersPage() {
                           period_id: period?.id || null,
                           year: period?.academic_year || "",
                           semester: period?.semester === 2 ? "Весна" : "Осень",
+                          paper_reports_required: period?.paper_reports_required ?? false,
                         });
                       }}
                     >
@@ -406,6 +509,31 @@ export default function OrdersPage() {
                   "Сдача электронных отчётов до",
                   "date",
                 )}
+                <tr>
+                  <th scope="row">
+                    <label htmlFor="order-paper-required">Сдача бумажного отчёта</label>
+                  </th>
+                  <td>
+                    <input
+                      id="order-paper-required"
+                      className={styles.checkbox}
+                      type="checkbox"
+                      checked={paper}
+                      disabled={locked}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          paper_reports_required: event.target.checked,
+                          details: event.target.checked
+                            ? editing.details
+                            : Object.fromEntries(
+                                Object.entries(editing.details).filter(([key]) => key !== "paperReportDeadline"),
+                              ),
+                        })
+                      }
+                    />
+                  </td>
+                </tr>
                 {paper &&
                   detailRow(
                     "paperReportDeadline",
@@ -470,9 +598,11 @@ export default function OrdersPage() {
                     title={
                       isIssued
                         ? "Сохранить изменения"
-                        : willSaveDraft
-                          ? "Сохранить черновик"
-                          : "Сформировать приказ"
+                        : willApprove
+                          ? "Утвердить приказ"
+                          : editing.status === "project"
+                            ? "Сохранить проект"
+                            : "Сохранить черновик"
                     }
                     color="btn-blue"
                     disabled={
@@ -480,13 +610,13 @@ export default function OrdersPage() {
                     }
                     onClick={() => action.run(save)}
                   />
-                  {editing.id && editing.draft && (
+                  {editing.id && !isIssued && (
                     <Button
-                      title="Удалить черновик"
+                      title="Удалить"
                       color="btn-red"
                       disabled={action.busy}
                       onClick={() => {
-                        if (confirm("Удалить черновик?"))
+                        if (confirm("Удалить карточку приказа?"))
                           action.run(async () => {
                             await request(`/orders/${editing.id}`, "DELETE");
                             setEditing(null);

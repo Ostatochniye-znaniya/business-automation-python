@@ -2,7 +2,8 @@ from datetime import date
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import ValidationError as SchemaValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
@@ -10,11 +11,12 @@ from starlette.concurrency import run_in_threadpool
 from app.api.common import editable, latest, manager, page, record
 from app.db.queries import execute, one
 from app.modules.orders.documents import order_pdf
+from app.modules.orders.import_pdf import extract_order
 from app.modules.orders.models import Order, OrderNumberSequence
 from app.modules.orders.schemas import OrderCreate
 from app.modules.orders.service import validate_publication
 from app.modules.periods.service import calendar
-from app.modules.reports.files import PDF, stored, upload_transaction
+from app.modules.reports.files import PDF, stored, upload, upload_transaction
 from app.modules.users.identity import Actor, Session
 
 router = APIRouter()
@@ -48,7 +50,7 @@ async def orders(db: Session, actor: Actor, offset: int = 0, limit: int = 100):
     result = []
     for r in (await db.execute(select(Order.__table__).order_by(Order.id.desc()))).mappings():
         p = periods[r["semester_id"]]
-        draft = r["status"] == "draft"
+        draft = r["status"] != "issued"
         details = {
             k: str(r[v]) for k, v in FIELDS.items() if r[v] and not (draft and r[v] == EMPTY_DATE)
         }
@@ -76,6 +78,10 @@ async def orders(db: Session, actor: Actor, offset: int = 0, limit: int = 100):
                 period_id=p["id"],
                 date=order_date,
                 draft=draft,
+                status=r["status"],
+                has_file=bool(r["file_key"]),
+                imported=bool(r["file_key"] and r["file_key"].startswith("orders/imports/")),
+                paper_reports_required=bool(r["requires_paper_reports"]),
                 semester="Осень" if p["semester"] == 1 else "Весна",
                 year=p["academic_year"],
                 details=details,
@@ -104,7 +110,7 @@ def order_values(data: OrderCreate, paper_required: bool) -> dict:
         order_date=data.date or EMPTY_DATE,
         semester_id=data.period_id,
         requires_paper_reports=paper_required,
-        status="draft" if data.draft else "issued",
+        status=data.status,
     )
     return values
 
@@ -112,6 +118,31 @@ def order_values(data: OrderCreate, paper_required: bool) -> dict:
 @router.post("/orders")
 @router.put("/orders/{oid}")
 async def save(data: OrderCreate, db: Session, actor: Actor, oid: int | None = None):
+    return await save_order(data, db, actor, oid)
+
+
+@router.post("/orders/parse")
+async def parse_pdf(db: Session, actor: Actor, file: UploadFile = File(...)):
+    manager(actor)
+    _, blob = await upload(file, ".pdf")
+    return await run_in_threadpool(extract_order, blob, file.filename or "")
+
+
+@router.post("/orders/import")
+async def import_pdf(
+    db: Session, actor: Actor, payload: str = Form(...),
+    file: UploadFile = File(...), oid: int | None = Form(None),
+):
+    manager(actor)
+    try:
+        data = OrderCreate.model_validate_json(payload)
+    except SchemaValidationError as exc:
+        raise HTTPException(422, "Проверьте поля приказа") from exc
+    _, blob = await upload(file, ".pdf")
+    return await save_order(data, db, actor, oid, blob)
+
+
+async def save_order(data: OrderCreate, db, actor, oid=None, imported=None):
     manager(actor)
     async with upload_transaction(db) as put:
         if not data.period_id:
@@ -129,26 +160,54 @@ async def save(data: OrderCreate, db: Session, actor: Actor, oid: int | None = N
                 creation_token=uuid4().hex,
             )
         issued = order.status == "issued"
+        is_lpr = actor.has_role({"lpr"})
+        previous_number = order.number if oid is not None else None
+        if not issued and is_lpr and data.number and data.number != previous_number:
+            data.status = "issued"
+        if data.status == "issued" and not issued and not is_lpr:
+            raise HTTPException(403, "Утвердить приказ может только ЛПР")
         if issued:
-            if data.draft:
+            if data.status != "issued":
                 raise HTTPException(409, "Нельзя вернуть опубликованный приказ в черновики")
-            if not actor.has_role({"lpr"}):
+            if not is_lpr:
                 raise HTTPException(403, "Изменять опубликованный приказ может только ЛПР")
-        data.details["paperReportsRequired"] = str(period["paper_reports_required"]).lower()
-        if not data.draft:
-            validate_publication(data, period)
-        values = order_values(data, period["paper_reports_required"])
-        # An edit changes only the card. Leave the issued file columns untouched.
-        if data.draft:
+            if imported:
+                raise HTTPException(409, "Нельзя заменить PDF утверждённого приказа")
+        data.draft = data.status == "draft"
+        old_key = order.file_key if oid is not None else ""
+        imported_key = old_key if old_key and old_key.startswith("orders/imports/") else ""
+        paper_required = (
+            data.paper_reports_required
+            if data.paper_reports_required is not None
+            else period["paper_reports_required"]
+        )
+        data.paper_reports_required = paper_required
+        data.details["paperReportsRequired"] = str(paper_required).lower()
+        if not paper_required:
+            data.details.pop("paperReportDeadline", None)
+        if data.status == "issued" and paper_required and not data.details.get("paperReportDeadline"):
+            raise HTTPException(422, "Укажите срок сдачи бумажного отчёта")
+        if data.status == "issued" and not (imported or imported_key):
+            validate_publication(data, {**period, "paper_reports_required": paper_required})
+        elif data.status == "issued" and (not data.number or not data.date):
+            raise HTTPException(422, "Для утверждения укажите номер и дату приказа")
+        values = order_values(data, paper_required)
+        if imported:
+            key = f"orders/imports/{uuid4().hex}.pdf"
+            await put(key, imported, PDF, old=old_key or None)
+            values.update(file_key=key, file_size=len(imported))
+        elif imported_key or issued:
+            pass
+        elif data.status != "issued":
             values.update(file_key="", file_size=0)
-        elif not issued:
+        else:
             blob = await run_in_threadpool(
                 order_pdf, SimpleNamespace(**data.model_dump(mode="json"))
             )
             pdf_key = f"orders/{uuid4().hex}.pdf"
             await put(pdf_key, blob, PDF)
             values.update(file_key=pdf_key, file_size=len(blob))
-        if not data.draft and data.number.isdecimal():
+        if data.status == "issued" and data.number.isdecimal():
             if int(data.number) > 2**63 - 1:
                 raise HTTPException(422, "Слишком большой номер приказа")
             await db.execute(
@@ -167,7 +226,7 @@ async def save(data: OrderCreate, db: Session, actor: Actor, oid: int | None = N
             if "IX_orders_number" in str(exc.orig):
                 raise HTTPException(409, "Этот номер приказа уже занят") from exc
             raise
-        if oid is not None and data.draft:
+        if oid is not None and data.status != "issued":
             # Supersede any legacy draft snapshot. All fields now live in orders.
             await record(db, actor, "py.draft", "order", order.id, {})
         oid = order.id
@@ -178,7 +237,7 @@ async def save(data: OrderCreate, db: Session, actor: Actor, oid: int | None = N
 @router.get("/orders/{oid}/file")
 async def file(oid: int, db: Session, actor: Actor):
     manager(actor)
-    r = await one(db, "SELECT file_key FROM orders WHERE id=:i AND status='issued'", i=oid)
+    r = await one(db, "SELECT file_key FROM orders WHERE id=:i", i=oid)
 
     key = r["file_key"] or ""
     return await stored(key, "order.pdf")
@@ -187,6 +246,6 @@ async def file(oid: int, db: Session, actor: Actor):
 @router.delete("/orders/{oid}")
 async def delete(oid: int, db: Session, actor: Actor):
     manager(actor)
-    if not (await execute(db, "DELETE FROM orders WHERE id=:i AND status='draft'", i=oid)).rowcount:
+    if not (await execute(db, "DELETE FROM orders WHERE id=:i AND status IN ('draft','project')", i=oid)).rowcount:
         raise HTTPException(409, "Приказ недоступен")
     await db.commit()
