@@ -1,6 +1,6 @@
 /* One shared gap for every page and both sidebar states. */
 :root {
-  --recommendation-column-width: 190px;
+  --recommendation-column-width: 150px;
   --shell-gap: 8px;
 }
 * {
@@ -324,11 +324,19 @@ input[type="checkbox"] {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 6px;
+  font-size: 12px;
+}
+.recommendation-period input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
 }
 .recommendation-period label[data-dirty="true"] {
   font-weight: 700;
+}
+.recommendations-table .table-container th,
+.recommendations-table .table-container td {
+  padding: 10px;
 }
 .order-cards {
   display: grid;

@@ -278,8 +278,9 @@ export default function RecommendationsPage() {
           . Несохранённых изменений: {count}
         </span>
       </div>
-      <Table
-        data={visible}
+      <div className="recommendations-table">
+        <Table
+          data={visible}
         columns={[
           {
             header: "Группа",
@@ -420,7 +421,8 @@ export default function RecommendationsPage() {
             ),
           })),
         ]}
-      />
+        />
+      </div>
       <Modal
         open={!!history}
         title={`История рекомендаций: ${history?.name || ""}`}
