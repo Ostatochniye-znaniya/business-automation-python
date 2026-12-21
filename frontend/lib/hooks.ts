@@ -52,17 +52,25 @@ export function usePeriod() {
     selected: list.data.find((row) => String(row.id) === id),
   };
 }
-export function useAction() {
+export function useAction(autoDismissMs = 0) {
   const [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [failed, setFailed] = useState(false);
-  async function run(work: () => Promise<unknown>) {
+  useEffect(() => {
+    if (!notice || failed || autoDismissMs <= 0) return;
+    const timer = window.setTimeout(() => setNotice(""), autoDismissMs);
+    return () => window.clearTimeout(timer);
+  }, [notice, failed, autoDismissMs]);
+  async function run(
+    work: () => Promise<unknown>,
+    successMessage = "Готово.",
+  ) {
     setBusy(true);
     setNotice("");
     setFailed(false);
     try {
       await work();
-      setNotice("Готово.");
+      setNotice(successMessage);
     } catch (error) {
       setFailed(true);
       setNotice(

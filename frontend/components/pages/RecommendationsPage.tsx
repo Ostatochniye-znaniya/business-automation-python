@@ -6,6 +6,7 @@ import Table from "@/components/table/Table";
 import Dropdown from "@/components/dropdown/Dropdown";
 import Button from "@/components/button/Button";
 import Modal from "@/components/modal/Modal";
+import { ListChecks, ListX } from "lucide-react";
 import { useAction, useList, usePeriod } from "@/lib/hooks";
 import { Department, Period, statuses, isManager } from "@/lib/types";
 import { useUser } from "@/contexts/UserContext";
@@ -31,7 +32,7 @@ export default function RecommendationsPage() {
     [history, setHistory] = useState<{ name: string; rows: History[] } | null>(
       null,
     );
-  const action = useAction(),
+  const action = useAction(4000),
     { userData } = useUser();
   const canManage = isManager(userData);
   useEffect(() => {
@@ -93,79 +94,95 @@ export default function RecommendationsPage() {
     <Page title="Списки рекомендуемых групп">
       <Notice text={error} error />
       <Notice text={action.notice} error={action.failed} />
-      <div className="filter-grid">
-        <Dropdown
-          label="Факультет / институт"
-          options={units.data
-            .filter((row) => ["FACULTY", "INSTITUTE"].includes(row.type))
-            .map((row) => ({ value: String(row.id), label: row.name }))}
-          value={faculty}
-          onChange={(value) => {
-            setFaculty(value);
-            setProgram("");
-          }}
-          placeholder="Все факультеты"
-        />
-        <Dropdown
-          label="Направление подготовки"
-          options={programs.data
-            .filter((row) => !faculty || row.faculty_id === Number(faculty))
-            .map((row) => ({
-              value: String(row.id),
-              label: `${row.code || ""} ${row.name}`,
-            }))}
-          value={program}
-          onChange={setProgram}
-          placeholder="Все направления"
-        />
-        <Dropdown
-          label="Учебный год"
-          options={[...new Set(periods.data.map((row) => row.academic_year))]
-            .sort()
-            .reverse()
-            .map((value) => ({ value, label: value }))}
-          value={year}
-          onChange={(value) => {
-            setYear(value);
-            setSemester("");
-          }}
-          placeholder="Все годы"
-        />
-        <Dropdown
-          label="Семестр"
-          options={[
-            ...new Set(
-              periods.data
-                .filter((row) => !year || row.academic_year === year)
-                .map((row) => row.semester),
-            ),
-          ]
-            .sort()
-            .map((value) => ({
-              value: String(value),
-              label: `${value}-й семестр`,
-            }))}
-          value={semester}
-          onChange={setSemester}
-          placeholder="Все семестры"
-        />
-        <label className="native-field">
-          Поиск группы
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
+      <section className="recommendation-filters">
+        <div className="recommendation-filters-head">
+          <h2>Фильтры</h2>
+          <Button
+            title="Сбросить фильтры"
+            color="btn-blue"
+            onClick={() => {
+              setFaculty("");
+              setProgram("");
+              setYear("");
+              setSemester("");
+              setSearch("");
+            }}
           />
-        </label>
-        <Dropdown
-          label="Период массового выбора и выгрузки"
-          options={periods.data.map((row) => ({
-            value: String(row.id),
-            label: row.name,
-          }))}
-          value={periods.id}
-          onChange={periods.setId}
-        />
-      </div>
+        </div>
+        <div className="recommendation-filter-grid">
+          <Dropdown
+            label="Факультет / институт"
+            options={units.data
+              .filter((row) => ["FACULTY", "INSTITUTE"].includes(row.type))
+              .map((row) => ({ value: String(row.id), label: row.name }))}
+            value={faculty}
+            onChange={(value) => {
+              setFaculty(value);
+              setProgram("");
+            }}
+            placeholder="Все факультеты"
+          />
+          <Dropdown
+            label="Направление подготовки"
+            options={programs.data
+              .filter((row) => !faculty || row.faculty_id === Number(faculty))
+              .map((row) => ({
+                value: String(row.id),
+                label: `${row.code || ""} ${row.name}`,
+              }))}
+            value={program}
+            onChange={setProgram}
+            placeholder="Все направления"
+          />
+          <Dropdown
+            label="Учебный год"
+            options={[...new Set(periods.data.map((row) => row.academic_year))]
+              .sort()
+              .reverse()
+              .map((value) => ({ value, label: value }))}
+            value={year}
+            onChange={(value) => {
+              setYear(value);
+              setSemester("");
+            }}
+            placeholder="Все годы"
+          />
+          <Dropdown
+            label="Семестр"
+            options={[
+              ...new Set(
+                periods.data
+                  .filter((row) => !year || row.academic_year === year)
+                  .map((row) => row.semester),
+              ),
+            ]
+              .sort()
+              .map((value) => ({
+                value: String(value),
+                label: `${value}-й семестр`,
+              }))}
+            value={semester}
+            onChange={setSemester}
+            placeholder="Все семестры"
+          />
+          <label className="native-field">
+            Поиск группы
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
+          <Dropdown
+            label="Период массового выбора и выгрузки"
+            options={periods.data.map((row) => ({
+              value: String(row.id),
+              label: row.name,
+            }))}
+            value={periods.id}
+            onChange={periods.setId}
+          />
+        </div>
+      </section>
       <p className="notice">
         Относительно {contextYear} учебного года
         {contextSemester && `, ${contextSemester}-го семестра`}. Отметки
@@ -173,43 +190,81 @@ export default function RecommendationsPage() {
         назначено / проведено, ◐ — проводится, × — нет назначения. Наведите на
         отметку для подробностей.
       </p>
-      <div className="row-actions">
-        <Button
-          title="Сбросить фильтры"
-          color="btn-blue"
-          onClick={() => {
-            setFaculty("");
-            setProgram("");
-            setYear("");
-            setSemester("");
-            setSearch("");
-          }}
-        />
-        <Button
-          title="Выбрать видимые"
-          color="btn-blue"
-          disabled={
-            !canManage ||
-            !reference ||
-            !editable(reference) ||
-            action.busy ||
-            groups.loading
-          }
-          onClick={() => bulk(true)}
-        />
-        <Button
-          title="Снять выбор видимых"
-          color="btn-blue"
-          disabled={
-            !canManage ||
-            !reference ||
-            !editable(reference) ||
-            action.busy ||
-            groups.loading
-          }
-          onClick={() => bulk(false)}
-        />
-        <span role="status">
+      <div className="recommendation-toolbar">
+        <div className="row-actions">
+          <Button
+            title="Сохранить рекомендации"
+            color="btn-blue"
+            disabled={!canManage || !count || action.busy}
+            onClick={() =>
+              action.run(async () => {
+                await request("/recommendations", "PUT", {
+                  changes: Object.values(pending),
+                });
+                setPending({});
+                groups.reload();
+              }, "Рекомендации сохранены.")
+            }
+          />
+          <Button
+            title="Отменить изменения"
+            color="btn-blue"
+            disabled={!count || action.busy}
+            onClick={() => setPending({})}
+          />
+          <Button
+            title="Скачать список CSV"
+            color="btn-blue"
+            disabled={!periods.id || !!count || action.busy}
+            onClick={() =>
+              action.run(() =>
+                download(
+                  `/recommendations/export?period_id=${periods.id}${faculty ? `&faculty_id=${faculty}` : ""}${program ? `&study_program_id=${program}` : ""}`,
+                  "groups.csv",
+                ),
+              )
+            }
+          />
+          <Button
+            title="Обновить данные"
+            color="btn-blue"
+            disabled={!!count || action.busy}
+            onClick={groups.reload}
+          />
+        </div>
+        <div className="row-actions">
+          <Button
+            title="Выбрать видимые"
+            color="btn-blue"
+            className="btn-icon"
+            disabled={
+              !canManage ||
+              !reference ||
+              !editable(reference) ||
+              action.busy ||
+              groups.loading
+            }
+            onClick={() => bulk(true)}
+          >
+            <ListChecks size={20} aria-hidden="true" />
+          </Button>
+          <Button
+            title="Снять выбор видимых"
+            color="btn-blue"
+            className="btn-icon"
+            disabled={
+              !canManage ||
+              !reference ||
+              !editable(reference) ||
+              action.busy ||
+              groups.loading
+            }
+            onClick={() => bulk(false)}
+          >
+            <ListX size={20} aria-hidden="true" />
+          </Button>
+        </div>
+        <span className="recommendation-status" role="status">
           {groups.loading
             ? "Загрузка групп…"
             : `Найдено групп: ${visible.length}`}
@@ -255,6 +310,15 @@ export default function RecommendationsPage() {
                 ? Number(contextYear.slice(0, 4)) - row.admission_year + 1
                 : "—",
           },
+          {
+            header: "Всего тестирований",
+            accessor: (row) => (
+              <span title={`Всего тестирований по группе: ${row.testings.length}`}>
+                {row.testings.length}
+              </span>
+            ),
+            sortFn: (a, b) => a.testings.length - b.testings.length,
+          },
           ...buckets.map((bucket, index) => ({
             header: [
               "Предыдущие тестирования",
@@ -264,7 +328,7 @@ export default function RecommendationsPage() {
             accessor: (group: Overview) => (
               <div className="recommendation-periods">
                 {!bucket.length && "—"}
-                {bucket.map((period) => {
+                {(index === 0 ? bucket.slice(-3) : bucket).map((period) => {
                   const tests = group.testings.filter(
                       (test) => test.period_id === period.id,
                     ),
@@ -350,47 +414,6 @@ export default function RecommendationsPage() {
           })),
         ]}
       />
-      <div className="row-actions">
-        <Button
-          title="Сохранить рекомендации"
-          color="btn-blue"
-          disabled={!canManage || !count || action.busy}
-          onClick={() =>
-            action.run(async () => {
-              await request("/recommendations", "PUT", {
-                changes: Object.values(pending),
-              });
-              setPending({});
-              groups.reload();
-            })
-          }
-        />
-        <Button
-          title="Отменить изменения"
-          color="btn-blue"
-          disabled={!count || action.busy}
-          onClick={() => setPending({})}
-        />
-        <Button
-          title="Скачать список CSV"
-          color="btn-blue"
-          disabled={!periods.id || !!count || action.busy}
-          onClick={() =>
-            action.run(() =>
-              download(
-                `/recommendations/export?period_id=${periods.id}${faculty ? `&faculty_id=${faculty}` : ""}${program ? `&study_program_id=${program}` : ""}`,
-                "groups.csv",
-              ),
-            )
-          }
-        />
-        <Button
-          title="Обновить данные"
-          color="btn-blue"
-          disabled={!!count || action.busy}
-          onClick={groups.reload}
-        />
-      </div>
       <Modal
         open={!!history}
         title={`История рекомендаций: ${history?.name || ""}`}

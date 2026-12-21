@@ -124,6 +124,61 @@ input[type="checkbox"] {
   gap: 8px;
   align-items: center;
 }
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+}
+.recommendation-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--secondary-border-c);
+  border-radius: 14px;
+  background: var(--background-inner-main-element-c);
+}
+.recommendation-filters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.recommendation-filters-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.recommendation-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  align-items: end;
+  gap: 14px;
+}
+.recommendation-filter-grid .native-field {
+  min-width: 0;
+}
+.recommendation-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 0;
+}
+.recommendation-status {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--secondary-lock-font-c);
+}
+@media (max-width: 768px) {
+  .recommendation-status {
+    width: 100%;
+    margin-left: 0;
+  }
+}
 .table-container {
   width: 100%;
 }
