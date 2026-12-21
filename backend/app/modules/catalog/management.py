@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
-from app.api.common import manager, record
+from app.api.common import latest, manager, record
 from app.db.queries import one, rows
 from app.db.tables import metadata
 from app.modules.departments.models import Department, Faculty
@@ -122,21 +122,19 @@ async def group(data: GroupSave, db: Session, actor: Actor, uid: int | None = No
         uid,
         group_number=data.name,
         study_program_id=data.study_program_id,
+        **data.model_dump(include={"education_level"}, exclude_unset=True),
     )
-    await record(
-        db,
-        actor,
-        "py.group",
-        "study_group",
-        uid,
-        dict(
-            external_id=data.external_id,
-            admission_year=data.admission_year,
-            period_ids=data.period_ids,
-        ),
+    attrs = (await latest(db, "py.group")).get(uid, {})
+    attrs.update(
+        data.model_dump(
+            include={"external_id", "admission_year", "period_ids", "study_form"},
+            exclude_unset=True,
+        )
     )
+    await record(db, actor, "py.group", "study_group", uid, attrs)
+    level = (await db.get(StudyGroup, uid)).education_level
     await db.commit()
-    return dict(id=uid, **data.model_dump())
+    return {"id": uid, **data.model_dump(), **attrs, "education_level": level}
 
 
 @router.post("/disciplines")

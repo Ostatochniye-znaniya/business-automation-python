@@ -46,6 +46,29 @@ order = dict(
 )
 oid = call("orders", "POST", json=order)["id"]
 call(f"orders/{oid}", "DELETE")
+start, end = s["start_date"], s["end_date"]
+order.update(
+    draft=False,
+    number="ДЕМО-ОД",
+    details={
+        "bossControl": "Иванов И. И.",
+        "bossMethod": "Петров П. П.",
+        "eventsStartDate": start,
+        "eventsEndDate": end,
+        "seminarDate": start,
+        "preparationStartDate": start,
+        "preparationEndDate": start,
+        "testingStartDate": start,
+        "testingEndDate": end,
+        "surveyStartDate": start,
+        "surveyEndDate": end,
+        "surveySummaryDate": end,
+        "resultsProcessingStartDate": end,
+        "checkSummaryDate": end,
+        "electronicReportDeadline": end,
+    },
+)
+call("orders", "POST", json=order)
 print("orders ok")
 gid = call("groups")["items"][-1]["id"]
 call(
