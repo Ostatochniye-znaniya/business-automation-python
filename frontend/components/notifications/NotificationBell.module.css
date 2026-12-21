@@ -127,6 +127,31 @@
   cursor: default;
 }
 
+.clearAllBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-red-c);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.clearAllBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-red-c) 12%, transparent);
+}
+
+.clearAllBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .error {
   margin: 0;
   padding: 10px 16px;
@@ -222,8 +247,14 @@
   text-decoration: underline;
 }
 
-.readBtn {
+.itemRightActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
+}
+
+.readBtn {
   border: 1px solid var(--secondary-border-c);
   border-radius: 6px;
   background: var(--background-main-element-c);
@@ -241,5 +272,28 @@
 
 .readBtn:disabled {
   opacity: 0.6;
+  cursor: default;
+}
+
+.deleteBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary-lock-font-c);
+  padding: 4px;
+  cursor: pointer;
+}
+
+.deleteBtn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-red-c) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-red-c) 10%, transparent);
+  color: var(--accent-red-c);
+}
+
+.deleteBtn:disabled {
+  opacity: 0.5;
   cursor: default;
 }
