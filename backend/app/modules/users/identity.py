@@ -27,6 +27,7 @@ ROLE_NAMES = {
     "lpr": "Лицо, принимающее решения (ЛПР)",
     "rod": "Руководитель факультета / института",
     "hod": "Заведующий кафедрой",
+    "chair_responsible": "Ответственный за кафедру",
     "department_responsible": "Ответственный за подразделение",
     "teacher": "Преподаватель",
     "student": "Студент",
@@ -38,12 +39,14 @@ ROLE_CODES = {name.casefold(): role for role, name in ROLE_NAMES.items()} | {
     "декан": "rod",
     "руководитель факультета": "rod",
     "заведующий": "hod",
+    "chair_head": "hod",
     "руководитель подразделения (заведующий кафедрой)": "hod",
     "ответственный": "department_responsible",
 }
 MANAGER_ROLES = {"admin", "lpr"}
 ADMIN_ROLES = {"admin"}
 DEAN_ROLES = {"rod"}
+CHAIR_ROLES = {"hod", "chair_responsible"}
 
 
 def role_code(role: str) -> str:

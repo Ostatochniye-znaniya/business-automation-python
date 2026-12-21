@@ -20,11 +20,13 @@ const lpr = [
   { label: "Настройка дат", href: "/lpr/settings/dates", icon: CalendarDays },
   { label: "Периоды и справочники", href: "/lpr/settings", icon: CalendarDays },
 ];
+const assessments = { label: "Импорт оценок", href: "/assessments", icon: FileText };
 const hod = [
   { label: "Статистика", href: "/hod/statistics", icon: PieChart },
   { label: "Выбор групп", href: "/hod/groups", icon: Users },
   { label: "Выбор дисциплин", href: "/hod/disciplines", icon: BookOpen },
   { label: "Выбор преподавателей", href: "/hod/teachers", icon: GraduationCap },
+  assessments,
 ];
 const admin = [
   ...lpr,
@@ -73,11 +75,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             ]
           : userData?.role === "CHAIR_HEAD"
             ? hod
-            : userData?.role === "GUEST"
-              ? []
-              : userData?.role === "ADMIN"
-                ? admin
-                : lpr;
+            : userData?.role === "CHAIR_RESPONSIBLE"
+              ? [assessments]
+              : userData?.role === "GUEST"
+                ? []
+                : userData?.role === "ADMIN"
+                  ? admin
+                  : lpr;
   return (
     <div className="bg-container">
       <Navbar title="Проверка остаточных знаний" linkOptions={links} />

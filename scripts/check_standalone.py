@@ -20,7 +20,9 @@ def verify(base):
             resp = c.post("auth/dev-login", json={"user_id": user["id"]})
             resp.raise_for_status()
             assert get("auth/me")["id"] == user["id"]
-            if role != "GUEST":
+            if role == "CHAIR_RESPONSIBLE":
+                get("results/assessment-imports")
+            elif role != "GUEST":
                 sid = next(s["id"] for s in get("periods")["items"] if s["status"] == "OPEN")
                 for path in ["groups", "departments", "disciplines", "users", "programs"]:
                     get(path)

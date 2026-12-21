@@ -122,6 +122,7 @@ export const roles: Record<string, string> = {
   DEPARTMENT_HEAD: "Декан / директор института",
   DEPARTMENT_RESPONSIBLE: "Ответственный факультета",
   CHAIR_HEAD: "Заведующий кафедрой",
+  CHAIR_RESPONSIBLE: "Ответственный за кафедру",
   TEACHER: "Преподаватель",
   GUEST: "Гость",
 };
@@ -152,6 +153,7 @@ export function homeFor(role: string) {
         DEPARTMENT_HEAD: "/dof/documents",
         DEPARTMENT_RESPONSIBLE: "/rod/schedule",
         CHAIR_HEAD: "/hod/groups",
+        CHAIR_RESPONSIBLE: "/assessments",
         TEACHER: "/teacher/dates",
       } as Record<string, string>
     )[role] || "/guest"

@@ -49,6 +49,7 @@ ROLES = {
     "department_responsible": "DEPARTMENT_RESPONSIBLE",
     "teacher": "TEACHER",
     "hod": "CHAIR_HEAD",
+    "chair_responsible": "CHAIR_RESPONSIBLE",
     "guest": "GUEST",
 }
 

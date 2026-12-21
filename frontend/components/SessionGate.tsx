@@ -7,6 +7,7 @@ import AppShell from "./AppShell";
 
 const allowedRoles: Record<string, string[]> = {
   admin: ["ADMIN"],
+  assessments: ["CHAIR_HEAD", "CHAIR_RESPONSIBLE"],
   lpr: ["ADMIN", "LPR"],
   dof: ["DEPARTMENT_HEAD"],
   hod: ["CHAIR_HEAD", "DEPARTMENT_RESPONSIBLE", "ADMIN", "LPR"],

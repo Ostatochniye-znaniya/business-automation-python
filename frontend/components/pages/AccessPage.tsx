@@ -69,6 +69,7 @@ export default function AccessPage() {
     [importStatus, setImportStatus] = useState(""),
     [roleHistoryVersion, setRoleHistoryVersion] = useState(0);
   const action = useAction();
+  const chairOnly = editing?.role === "CHAIR_RESPONSIBLE";
 
   function applyAuditFilters() {
     const params = new URLSearchParams();
@@ -354,8 +355,9 @@ export default function AccessPage() {
               ),
             )}
             <label>
-              Подразделение
+              {chairOnly ? "Кафедра" : "Подразделение"}
               <select
+                required={chairOnly}
                 value={editing.department_id || ""}
                 onChange={(event) =>
                   setEditing({
@@ -365,11 +367,13 @@ export default function AccessPage() {
                 }
               >
                 <option value="">Не назначено</option>
-                {units.data.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
+                {units.data
+                  .filter((row) => !chairOnly || row.type === "DEPARTMENT")
+                  .map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.name}
+                    </option>
+                  ))}
               </select>
             </label>
             <label>

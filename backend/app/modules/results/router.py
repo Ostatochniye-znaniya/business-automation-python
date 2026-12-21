@@ -3,21 +3,26 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Path, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Request, Response, UploadFile
 from sqlalchemy import delete, text, update
+from starlette.concurrency import run_in_threadpool
 
-from app.core.config import get_settings
+from app.api.common import editable, page, record
 from app.modules.reports.models import Report, ReportAssessmentResult
 from app.modules.results.assessment import assessment_type, grade_value
+from app.modules.results.assessment_import import MAX_BYTES, match_grades, read_assessments
 from app.modules.results.models import TestingStudentResult
 from app.modules.results.roster import (
+    import_department,
+    import_options,
+    import_target,
     is_editable,
     participation_statuses,
     resolve_roster,
     roster_version,
     selection,
-    source_roster,
     stored_grades,
+    verify_locked_roster,
     verify_numbering,
 )
 from app.modules.results.schemas import StatementSave
@@ -28,6 +33,62 @@ from app.modules.users.identity import Actor, Session
 router = APIRouter(tags=["results"])
 TestingId = Annotated[int, Path(gt=0)]
 SOURCE = "python_manual"
+
+
+@router.get("/results/assessment-imports")
+async def assessment_imports(session: Session, actor: Actor, offset: int = 0, limit: int = 100):
+    return page(await import_options(session, import_department(actor)), offset, limit)
+
+
+@router.post("/results/statement/{testing_id}/import")
+async def import_assessments(
+    testing_id: TestingId, file: UploadFile, request: Request, session: Session, actor: Actor
+):
+    department = import_department(actor)
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(415, "Выберите отчёт в формате XLSX")
+    target = await import_target(session, testing_id, department)
+    data = await run_in_threadpool(
+        read_assessments,
+        await file.read(MAX_BYTES + 1),
+        target["group_number"],
+        target["discipline"],
+    )
+    kind = assessment_type(target["assessment_type"])
+    if kind and data.kind and kind != data.kind:
+        raise HTTPException(409, "Форма контроля в таблице не совпадает с ведомостью")
+    roster = await resolve_roster(session, target["group_id"], request, actor)
+    if not roster:
+        raise HTTPException(409, "В справочнике нет студентов этой группы")
+    await session.rollback()
+
+    async with session.begin():
+        if await import_target(session, testing_id, department, lock=True) != target:
+            raise HTTPException(409, "Проверка изменилась. Откройте карточку заново")
+        await editable(session, target["semester_id"])
+        await verify_locked_roster(session, target["group_id"], roster)
+        report_id = target["report_id"]
+        results, assessments = await stored_grades(session, testing_id, report_id)
+        verify_numbering(roster, results, assessments)
+        additions, summary = match_grades(data, roster, assessments)
+        for number, grade in additions.items():
+            session.add(
+                ReportAssessmentResult(
+                    report_id=report_id,
+                    student_number=number,
+                    student_name=roster[number],
+                    assessment_value=str(grade),
+                )
+            )
+        if additions and data.kind and not target["assessment_type"]:
+            await session.execute(
+                update(Report)
+                .where(Report.id == report_id)
+                .values(assessment_type=data.kind.value.lower())
+            )
+        counts = {**summary, "unmatched_rows": len(summary["unmatched_rows"])}
+        await record(session, actor, "testing.assessments.import", "testing", testing_id, counts)
+    return summary
 
 
 @router.get("/results/statement/{testing_id}")
@@ -86,8 +147,6 @@ async def save_statement(
     revision = uuid4().hex
 
     async with session.begin():
-        from app.api.common import editable
-
         await editable(session, testing["semester_id"])
         current = await selection(session, testing_id, actor, lock=True)
         if not is_editable(current) or any(
@@ -97,11 +156,7 @@ async def save_statement(
             raise HTTPException(
                 status_code=409, detail="Проверка изменилась. Откройте ведомость заново"
             )
-        locked_roster = await source_roster(session, current["group_id"], lock=True)
-        if locked_roster != roster and (
-            locked_roster or not get_settings().SHARED_STUDENT_DIRECTORY_URL
-        ):
-            raise HTTPException(status_code=409, detail="Список группы изменился")
+        await verify_locked_roster(session, current["group_id"], roster)
         report_id = current["report_id"]
         update_assessment = "assessment_type" in data.model_fields_set
         kind = (
@@ -220,8 +275,6 @@ async def grades(
     offset: int = 0,
     limit: int = 100,
 ):
-    from app.api.common import page
-
     return page(
         (await get_statement(knowledge_test_id, session, actor, request))["rows"], offset, limit
     )

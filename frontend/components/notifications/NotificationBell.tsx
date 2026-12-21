@@ -47,7 +47,7 @@ export default function NotificationBell() {
   const [markingAll, setMarkingAll] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
 
-  const enabled = Boolean(userData && userData.role !== "GUEST");
+  const enabled = Boolean(userData && !["GUEST", "CHAIR_RESPONSIBLE"].includes(userData.role));
   const userId = userData?.id ?? null;
 
   const loadNotifications = useCallback(

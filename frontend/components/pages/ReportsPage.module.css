@@ -99,14 +99,40 @@
   margin-top: 12px;
 }
 
+.assessmentImport,
 .teacherActions,
 .reviewForm {
   display: grid;
   gap: 12px;
 }
 
+.assessmentImport > button,
 .teacherActions > button {
   justify-self: start;
+}
+
+.assessmentImport {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.assessmentImport > p:first-child {
+  margin: 0;
+}
+
+.assessmentImport :global(.dropzone) {
+  min-height: 120px;
+  padding: 18px;
+}
+
+.assessmentImport :global(.dropzone-hint) {
+  color: var(--secondary-font-c);
+  font-size: 13px;
+}
+
+.assessmentImport .summary {
+  color: #272727;
 }
 
 .reviewForm label {

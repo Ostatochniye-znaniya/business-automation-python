@@ -6,7 +6,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.modules.users.identity import CurrentUser
+from app.core.enums import AssessmentType
+from app.core.time import moscow_today
+from app.db.queries import one, rows
+from app.modules.periods.service import calendar
+from app.modules.results.assessment import assessment_type
+from app.modules.users.identity import CHAIR_ROLES, CurrentUser, require_role
 
 
 async def source_roster(
@@ -128,7 +133,6 @@ async def participation_statuses(session, testing_id):
 
 
 async def resolve_roster(db, group_id, request, actor):
-    from app.db.queries import one
     from app.integrations.student_directory import fetch_roster
 
     local = await source_roster(db, group_id)
@@ -136,3 +140,87 @@ async def resolve_roster(db, group_id, request, actor):
         return local
     group = await one(db, "SELECT group_number FROM study_groups WHERE id=:i", i=group_id)
     return await fetch_roster(request, actor.id, group["group_number"])
+
+
+async def verify_locked_roster(db, group_id, roster):
+    local = await source_roster(db, group_id, lock=True)
+    if local != roster and (local or not get_settings().SHARED_STUDENT_DIRECTORY_URL):
+        raise HTTPException(409, "Список группы изменился")
+
+
+def import_department(actor: CurrentUser) -> int:
+    require_role(actor, CHAIR_ROLES)
+    if not actor.department_id:
+        raise HTTPException(403, "Для импорта оценок администратор должен назначить вам кафедру")
+    return actor.department_id
+
+
+# The group's study program determines chair ownership, including for a visiting discipline.
+IMPORT_TARGETS = """
+    SELECT t.id, t.group_id, t.semester_id, t.discipline_id, t.report_id,
+           g.group_number, d.name AS discipline, r.status AS report_status,
+           r.assessment_type, r.file_path,
+           EXISTS (SELECT 1 FROM testing other
+                   WHERE other.report_id=t.report_id AND other.id<>t.id) AS shared_report
+    FROM testing t
+    JOIN study_groups g ON g.id=t.group_id
+    JOIN study_programs p ON p.id=g.study_program_id
+    JOIN disciplines d ON d.id=t.discipline_id
+    LEFT JOIN reports r ON r.id=t.report_id
+    WHERE p.department_id=:department AND COALESCE(t.status, '') NOT IN ('Cancelled','Canceled')
+"""
+
+
+def import_block_reason(target) -> str | None:
+    if not target["report_id"]:
+        return "Преподаватель ещё не создал карточку отчёта"
+    if target["shared_report"]:
+        return "Общий отчёт нескольких проверок"
+    if target["report_status"] not in (None, "Draft", "Rejected", "Returned") or (
+        target["report_status"] is None and target["file_path"]
+    ):
+        return "Отчёт отправлен на проверку или принят"
+    if assessment_type(target["assessment_type"]) == AssessmentType.CREDIT:
+        return "Зачёт без оценки"
+    return None
+
+
+async def import_options(db, department: int):
+    today = moscow_today()
+    periods = {
+        sid: period["name"]
+        for sid, period in (await calendar(db)).items()
+        if period["status"] == "OPEN" and period["start_date"] <= today <= period["end_date"]
+    }
+    if not periods:
+        return []
+    targets = await rows(
+        db,
+        IMPORT_TARGETS + " ORDER BY t.semester_id DESC, g.group_number, d.name, t.id",
+        department=department,
+    )
+    return [
+        dict(
+            id=t["id"],
+            period=periods[t["semester_id"]],
+            group=t["group_number"],
+            discipline=t["discipline"],
+            unavailable=import_block_reason(t),
+        )
+        for t in targets
+        if t["semester_id"] in periods
+    ]
+
+
+async def import_target(db, testing_id, department, *, lock=False):
+    target = await one(
+        db,
+        IMPORT_TARGETS
+        + " AND t.id=:tid"
+        + (" FOR UPDATE OF t, r FOR SHARE OF g, p, d" if lock else ""),
+        tid=testing_id,
+        department=department,
+    )
+    if reason := import_block_reason(target):
+        raise HTTPException(409, reason)
+    return target

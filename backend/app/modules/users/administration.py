@@ -114,6 +114,10 @@ async def reference(db, table, column, value):
 
 
 async def set_role(db, actor, uid, role):
+    if role == "CHAIR_RESPONSIBLE":
+        user = await one(db, "SELECT department_id FROM users WHERE id=:i FOR UPDATE", i=uid)
+        if not user["department_id"]:
+            raise HTTPException(422, "Сначала выберите кафедру в карточке сотрудника")
     old = await rows(
         db,
         "SELECT role_name FROM user_role u JOIN roles r ON r.id=u.role_id WHERE user_id=:i FOR UPDATE",
