@@ -251,10 +251,10 @@ export default function NotificationBell() {
                   className={styles.markAllBtn}
                   disabled={markingAll || clearingAll}
                   onClick={markAllRead}
+                  aria-label="Отметить все прочитанными"
                   title="Отметить все прочитанными"
                 >
                   <CheckCheck size={15} />
-                  <span>Все</span>
                 </button>
               )}
               {(items.length > 0 || unreadCount > 0) && (
@@ -263,10 +263,10 @@ export default function NotificationBell() {
                   className={styles.clearAllBtn}
                   disabled={clearingAll || markingAll}
                   onClick={() => void clearAllNotifications()}
+                  aria-label="Очистить все уведомления"
                   title="Очистить все уведомления"
                 >
-                  <Trash2 size={14} />
-                  <span>Очистить</span>
+                  <Trash2 size={15} />
                 </button>
               )}
             </div>
