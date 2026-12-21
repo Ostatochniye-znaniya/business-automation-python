@@ -1,12 +1,25 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.core.enums import KnowledgeTestStatus, TestingPeriodStatus
 
 AgreementFilter = Literal["UNSCHEDULED", "PROPOSED", "AGREED", "REJECTED"]
 ElectronicReportFilter = Literal["MISSING", "SUBMITTED", "APPROVED", "REJECTED"]
+
+
+def unique_ids(ids: list[int]) -> list[int]:
+    if len(set(ids)) != len(ids):
+        raise ValueError("Записи в списке не должны повторяться")
+    return ids
+
+
+BatchIds = Annotated[
+    list[Annotated[int, Field(gt=0)]],
+    Field(min_length=1, max_length=100),
+    AfterValidator(unique_ids),
+]
 
 
 class AdminCheckRead(BaseModel):
@@ -70,6 +83,10 @@ class AssignmentsSave(BaseModel):
         return self
 
 
+class AssignmentsBatchSave(AssignmentsSave):
+    testing_ids: BatchIds
+
+
 class KnowledgeTestRead(KnowledgeTestCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -83,8 +100,7 @@ class ScheduleUpdate(BaseModel):
     scheduled_at: datetime | None = None
 
 
-class ParticipationSave(BaseModel):
-    group_id: int = Field(gt=0)
+class ParticipationFields(BaseModel):
     period_id: int = Field(gt=0)
     participates: bool
     discipline_ids: list[int] = Field(default_factory=list, max_length=2)
@@ -101,6 +117,18 @@ class ParticipationSave(BaseModel):
         return self
 
 
+class ParticipationSave(ParticipationFields):
+    group_id: int = Field(gt=0)
+
+
+class ParticipationBatchSave(ParticipationFields):
+    group_ids: BatchIds
+
+
+class ParticipationBatchRead(BaseModel):
+    items: list[ParticipationSave]
+
+
 class ParticipationRead(BaseModel):
     group_id: int
     period_id: int
@@ -115,7 +143,16 @@ class AssignmentSave(BaseModel):
     room: str = Field(min_length=1, max_length=100)
 
 
-class AgreementSave(BaseModel):
-    scheduled_at: datetime | None = None
+class AgreementDecision(BaseModel):
     approved: bool
     comment: str | None = Field(default=None, max_length=2000)
+
+
+class AgreementSave(AgreementDecision):
+    scheduled_at: datetime | None = None
+
+
+class AgreementBatchSave(AgreementDecision):
+    # One time for several checks would double-book the teacher, so scheduled_at is rejected.
+    model_config = ConfigDict(extra="forbid")
+    testing_ids: BatchIds
