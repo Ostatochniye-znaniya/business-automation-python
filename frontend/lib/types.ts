@@ -223,6 +223,11 @@ export type Change = {
 };
 
 export type Overview = Group & {
+  education_level: "bachelor" | "specialist" | "master" | null;
+  study_form: "full_time" | "part_time" | "extramural" | null;
+  course: number | null;
+  course_period_id: number | null;
+  course_overridden: boolean;
   recommendations: {
     period_id: number;
     recommended: boolean;

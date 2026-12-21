@@ -13,7 +13,83 @@ import { download, getAll, request } from "@/lib/api";
 
 const editable = (period: Period) =>
   period.status !== "CLOSED" &&
-  period.end_date >= new Date().toLocaleDateString("en-CA");
+  period.end_date >=
+    new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Moscow" });
+
+const levels = {
+  bachelor: "Бакалавриат",
+  specialist: "Специалитет",
+  master: "Магистратура",
+};
+const studyForms = {
+  full_time: "Очная",
+  part_time: "Очно-заочная",
+  extramural: "Заочная",
+};
+
+function CourseEditor({
+  group,
+  period,
+  onClose,
+  onSaved,
+}: {
+  group: Overview;
+  period: Period;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const action = useAction();
+  function save(course: number | null) {
+    action.run(async () => {
+      await request(`/groups/${group.id}/course`, "PUT", {
+        period_id: period.id,
+        course,
+      });
+      onSaved();
+      onClose();
+    });
+  }
+  return (
+    <Modal
+      open
+      title={`Курс группы ${group.name}`}
+      onClose={() => !action.busy && onClose()}
+    >
+      <form
+        className="form-grid"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save(Number(new FormData(event.currentTarget).get("course")));
+        }}
+      >
+        <label>
+          Курс · {period.name}
+          <input
+            type="number"
+            name="course"
+            min={1}
+            max={2147483647}
+            required
+            defaultValue={group.course ?? ""}
+            disabled={action.busy}
+          />
+        </label>
+        <button className="btn btn-blue" disabled={action.busy}>
+          Сохранить курс
+        </button>
+        {group.course_overridden && (
+          <Button
+            title="Вернуть расчёт"
+            color="btn-blue"
+            disabled={action.busy}
+            onClick={() => save(null)}
+          />
+        )}
+      </form>
+      <Notice text={action.notice} error={action.failed} />
+    </Modal>
+  );
+}
 
 export default function RecommendationsPage() {
   const periods = usePeriod(),
@@ -24,8 +100,18 @@ export default function RecommendationsPage() {
     [year, setYear] = useState(""),
     [semester, setSemester] = useState(""),
     [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<Overview | null>(null);
+  const params = new URLSearchParams({
+    ...(periods.id && { period_id: periods.id }),
+    ...(faculty && { faculty_id: faculty }),
+    ...(program && { study_program_id: program }),
+    ...(year && { academic_year: year }),
+    ...(semester && { semester }),
+  });
   const groups = useList<Overview>(
-    `/groups/testing-overview?${new URLSearchParams({ ...(faculty && { faculty_id: faculty }), ...(program && { study_program_id: program }), ...(year && { academic_year: year }), ...(semester && { semester }) })}`,
+    periods.loading || (!periods.id && periods.data.length)
+      ? null
+      : `/groups/testing-overview?${params}`,
   );
   const [pending, setPending] = useState<Record<string, Change>>({}),
     [history, setHistory] = useState<{ name: string; rows: History[] } | null>(
@@ -132,7 +218,7 @@ export default function RecommendationsPage() {
           placeholder="Все годы"
         />
         <Dropdown
-          label="Семестр"
+          label="Семестр тестирования"
           options={[
             ...new Set(
               periods.data
@@ -157,7 +243,7 @@ export default function RecommendationsPage() {
           />
         </label>
         <Dropdown
-          label="Период массового выбора и выгрузки"
+          label="Семестр для курса, массового выбора и выгрузки"
           options={periods.data.map((row) => ({
             value: String(row.id),
             label: row.name,
@@ -248,12 +334,36 @@ export default function RecommendationsPage() {
             sortFn: (a, b) => a.name.localeCompare(b.name),
           },
           {
-            header: "Курс",
-            accessor: (row) =>
-              row.admission_year &&
-              Number(contextYear.slice(0, 4)) >= row.admission_year
-                ? Number(contextYear.slice(0, 4)) - row.admission_year + 1
-                : "—",
+            header: (
+              <>
+                Обучение
+                <br />
+                {reference?.name}
+              </>
+            ),
+            style: { minWidth: "20em" },
+            accessor: (row) => {
+              if (reference && row.course_period_id !== reference.id) return "…";
+              return (
+                <>
+                  <p>
+                    {row.course ? `${row.course} курс` : "Не указано"} ·{" "}
+                    {row.education_level
+                      ? levels[row.education_level]
+                      : "Не указано"} ·{" "}
+                    {row.study_form ? studyForms[row.study_form] : "Не указано"}
+                  </p>
+                  {canManage && reference && editable(reference) && (
+                    <Button
+                      title="Изменить курс"
+                      color="btn-blue"
+                      disabled={groups.loading || action.busy}
+                      onClick={() => setEditing(row)}
+                    />
+                  )}
+                </>
+              );
+            },
           },
           ...buckets.map((bucket, index) => ({
             header: [
@@ -391,6 +501,14 @@ export default function RecommendationsPage() {
           onClick={groups.reload}
         />
       </div>
+      {editing && reference && editing.course_period_id === reference.id && (
+        <CourseEditor
+          group={editing}
+          period={reference}
+          onClose={() => setEditing(null)}
+          onSaved={groups.reload}
+        />
+      )}
       <Modal
         open={!!history}
         title={`История рекомендаций: ${history?.name || ""}`}

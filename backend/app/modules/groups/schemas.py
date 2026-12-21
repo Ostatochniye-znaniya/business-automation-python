@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -10,6 +11,8 @@ class StudyGroupCreate(BaseModel):
     external_id: str | None = Field(default=None, max_length=128)
     name: str = Field(min_length=1, max_length=64)
     admission_year: int | None = Field(default=None, ge=1900, le=3000)
+    education_level: Literal["bachelor", "specialist", "master"] | None = None
+    study_form: Literal["full_time", "part_time", "extramural"] | None = None
     study_program_id: int | None = Field(default=None, gt=0)
     department_id: int | None = Field(default=None, gt=0)
 
@@ -52,7 +55,16 @@ class GroupTestingSummary(BaseModel):
     status: KnowledgeTestStatus
 
 
+class CourseSave(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    period_id: int = Field(gt=0)
+    course: int | None = Field(gt=0, le=2147483647, strict=True)
+
+
 class GroupTestingOverview(StudyGroupRead):
+    course_period_id: int | None = None
+    course: int | None = None
+    course_overridden: bool = False
     testings: list[GroupTestingSummary]
     recommendations: list[RecommendationRead]
     enrolled_period_ids: list[int]
