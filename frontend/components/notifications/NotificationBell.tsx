@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, CheckCheck } from "lucide-react";
+import { Bell, CheckCheck, Trash2 } from "lucide-react";
 import { useUser } from "@/contexts/UserContext";
 import { request } from "@/lib/api";
 import type { NotificationsResponse, WorkflowNotification } from "@/lib/types";
@@ -45,6 +45,7 @@ export default function NotificationBell() {
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
 
   const enabled = Boolean(userData && userData.role !== "GUEST");
   const userId = userData?.id ?? null;
@@ -170,6 +171,45 @@ export default function NotificationBell() {
     }
   }
 
+  async function deleteNotification(item: WorkflowNotification) {
+    setBusyId(item.id);
+    setError("");
+    try {
+      await request(`/notifications/${item.id}`, "DELETE");
+      setItems((prev) => prev.filter((row) => row.id !== item.id));
+      if (!item.read_at) {
+        setUnreadCount((count) => Math.max(0, count - 1));
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Не удалось удалить уведомление",
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function clearAllNotifications() {
+    if (items.length === 0 && unreadCount === 0) return;
+    setClearingAll(true);
+    setError("");
+    try {
+      await request("/notifications", "DELETE");
+      setItems([]);
+      setUnreadCount(0);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Не удалось очистить уведомления",
+      );
+    } finally {
+      setClearingAll(false);
+    }
+  }
+
   return (
     <div className={styles.wrapper} ref={rootRef}>
       <button
@@ -209,12 +249,24 @@ export default function NotificationBell() {
                 <button
                   type="button"
                   className={styles.markAllBtn}
-                  disabled={markingAll}
+                  disabled={markingAll || clearingAll}
                   onClick={markAllRead}
                   title="Отметить все прочитанными"
                 >
                   <CheckCheck size={15} />
                   <span>Все</span>
+                </button>
+              )}
+              {(items.length > 0 || unreadCount > 0) && (
+                <button
+                  type="button"
+                  className={styles.clearAllBtn}
+                  disabled={clearingAll || markingAll}
+                  onClick={() => void clearAllNotifications()}
+                  title="Очистить все уведомления"
+                >
+                  <Trash2 size={14} />
+                  <span>Очистить</span>
                 </button>
               )}
             </div>
@@ -265,16 +317,28 @@ export default function NotificationBell() {
                           Перейти
                         </Link>
                       )}
-                      {isUnread && (
+                      <div className={styles.itemRightActions}>
+                        {isUnread && (
+                          <button
+                            type="button"
+                            className={styles.readBtn}
+                            disabled={busyId === item.id || clearingAll}
+                            onClick={() => void markRead(item)}
+                          >
+                            Прочитано
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className={styles.readBtn}
-                          disabled={busyId === item.id}
-                          onClick={() => void markRead(item)}
+                          className={styles.deleteBtn}
+                          disabled={busyId === item.id || clearingAll}
+                          aria-label="Удалить уведомление"
+                          title="Удалить"
+                          onClick={() => void deleteNotification(item)}
                         >
-                          Прочитано
+                          <Trash2 size={14} />
                         </button>
-                      )}
+                      </div>
                     </div>
                   </article>
                 );

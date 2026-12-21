@@ -121,3 +121,37 @@ async def mark_read(
         nid=notification_id,
     )
     await db.commit()
+
+
+@router.delete("/notifications", status_code=204)
+async def clear_notifications(db: Session, actor: Actor):
+    staff(actor)
+    where, params = _recipient_scope(actor)
+    await execute(
+        db,
+        f"DELETE FROM workflow_notifications WHERE {where}",
+        **params,
+    )
+    await db.commit()
+
+
+@router.delete("/notifications/{notification_id}", status_code=204)
+async def delete_notification(
+    notification_id: Annotated[int, Path(gt=0)],
+    db: Session,
+    actor: Actor,
+):
+    staff(actor)
+    where, params = _recipient_scope(actor)
+    await one(
+        db,
+        f"SELECT id FROM workflow_notifications WHERE id = :nid AND {where}",
+        nid=notification_id,
+        **params,
+    )
+    await execute(
+        db,
+        "DELETE FROM workflow_notifications WHERE id = :nid",
+        nid=notification_id,
+    )
+    await db.commit()

@@ -2,7 +2,7 @@ from datetime import date
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
@@ -11,15 +11,13 @@ from app.api.common import editable, latest, manager, page, record
 from app.db.queries import execute, one
 from app.modules.orders.documents import order_pdf
 from app.modules.orders.models import Order, OrderNumberSequence
-from app.modules.orders.schemas import OrderCreate
-from app.modules.orders.service import validate_publication
+from app.modules.orders.schemas import OrderCalendar, OrderCreate
+from app.modules.orders.service import EMPTY_DATE, order_calendar, validate_publication
 from app.modules.periods.service import calendar
 from app.modules.reports.files import PDF, stored, upload_transaction
-from app.modules.users.identity import Actor, Session
+from app.modules.users.identity import MANAGER_ROLES, Actor, Session, require_role
 
 router = APIRouter()
-# MySQL DATE is NOT NULL for several fields even in incomplete drafts.
-EMPTY_DATE = date(1000, 1, 1)
 FIELDS = dict(
     seminarDate="online_seminar_date",
     eventsStartDate="testing_start_date",
@@ -38,6 +36,14 @@ FIELDS = dict(
     preparationEndDate="preparation_end_date",
     resultsProcessingStartDate="results_processing_start_date",
 )
+
+
+@router.get("/orders/calendar")
+async def get_order_calendar(
+    db: Session, actor: Actor, period_id: int = Query(gt=0)
+) -> OrderCalendar:
+    require_role(actor, MANAGER_ROLES | {"teacher"})
+    return await order_calendar(db, period_id)
 
 
 @router.get("/orders")
