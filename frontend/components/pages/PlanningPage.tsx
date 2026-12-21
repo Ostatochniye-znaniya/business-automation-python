@@ -3,11 +3,22 @@ import { useRef, useState } from "react";
 import Page, { Notice } from "@/components/Page";
 import Button from "@/components/button/Button";
 import Dropdown from "@/components/dropdown/Dropdown";
+import SearchSelect from "@/components/select/SearchSelect";
 import Table from "@/components/table/Table";
 import ScheduleSubmission from "./ScheduleSubmission";
 import { useList, usePeriod, useAction } from "@/lib/hooks";
 import { Department, Discipline, Group, KnowledgeTest, statuses, User } from "@/lib/types";
 import { request, download } from "@/lib/api";
+// The batch endpoints accept at most this many records.
+const BATCH_LIMIT = 100;
+// One value when every selected record has it, otherwise empty.
+function common<T>(values: T[], empty: T): T {
+  return values.length && values.every((value) => value === values[0]) ? values[0] : empty;
+}
+function checkSelection(ids: string[], missing: string) {
+  if (!ids.length) throw new Error(missing);
+  if (ids.length > BATCH_LIMIT) throw new Error(`Можно выбрать не больше ${BATCH_LIMIT} записей`);
+}
 
 type Participation = {
   participates: boolean | null;
@@ -33,12 +44,14 @@ export default function PlanningPage({
       ? `/workflow/eligible-groups?period_id=${periods.id}`
       : null,
   );
-  const [group, setGroup] = useState(""),
+  const [groupIds, setGroupIds] = useState<string[]>([]),
     [first, setFirst] = useState(""),
     [second, setSecond] = useState(""),
     [participates, setParticipates] = useState<boolean | null>(null),
     [reason, setReason] = useState("");
-  const [testId, setTestId] = useState(""),
+  const [testIds, setTestIds] = useState<string[]>([]),
+    // Changing the key remounts the search lists and clears their search text.
+    [selectKey, setSelectKey] = useState(0),
     [teachers, setTeachers] = useState<number[]>([]),
     [date, setDate] = useState(""),
     [endDate, setEndDate] = useState(""),
@@ -58,6 +71,7 @@ export default function PlanningPage({
       list.find((row) => row.id === id)?.full_name ||
       "—";
   const active = tests.data.filter((row) => row.status !== "CANCELLED");
+  const disciplineOptions = disciplines.data.map((row) => ({ value: String(row.id), label: row.name }));
   const tableRows = mode === "teachers"
     ? active.flatMap((test) => {
         if (!test.assignments?.length) return [test];
@@ -71,7 +85,10 @@ export default function PlanningPage({
       })
     : active;
   const eligibleTeachers = useList<User>(
-    testId && (mode === "teachers" || mode === "schedule") ? `/workflow/testing/${testId}/eligible-teachers` : null,
+    // The list is the same for every check, so the first selected one is enough.
+    testIds.length && (mode === "teachers" || mode === "schedule")
+      ? `/workflow/testing/${testIds[0]}/eligible-teachers`
+      : null,
   );
   const titles = {
     groups: "Выбор групп",
@@ -85,25 +102,27 @@ export default function PlanningPage({
   const loading = loadState !== "idle";
   const [loadError, setLoadError] = useState("");
 
-  function applySelection(id: string, decision?: Participation) {
-    setGroup(id);
+  function applySelection(ids: string[], decision?: Participation) {
+    setGroupIds(ids);
     setParticipates(decision?.participates ?? null);
     setReason(decision?.participates != null ? decision.reason ?? "" : "");
-    const ids = decision?.participates ? decision.discipline_ids : [];
-    setFirst(String(ids[0] ?? ""));
-    setSecond(String(ids[1] ?? ""));
+    const previous = decision?.participates ? decision.discipline_ids : [];
+    setFirst(String(previous[0] ?? ""));
+    setSecond(String(previous[1] ?? ""));
   }
 
-  async function selectGroup(id: string) {
+  // The previous decision is loaded only for a single group; several groups start empty.
+  async function selectGroups(ids: string[]) {
     selectionRequest.current?.abort();
     setLoadError("");
-    setLoadState(id ? "pending" : "idle");
-    if (!id) return applySelection("");
+    setLoadState(ids.length === 1 ? "pending" : "idle");
+    if (ids.length !== 1) return applySelection(ids);
+    const id = ids[0];
     const controller = new AbortController();
     selectionRequest.current = controller;
     const timer = setTimeout(() => {
       if (controller.signal.aborted) return;
-      applySelection(id);
+      applySelection(ids);
       setLoadState("slow");
     }, 200);
     try {
@@ -112,25 +131,74 @@ export default function PlanningPage({
         "GET", undefined, controller.signal,
       );
       if (controller.signal.aborted) return;
-      applySelection(id, result);
+      applySelection(ids, result);
     } catch {
       if (controller.signal.aborted) return;
-      applySelection(id);
+      applySelection(ids);
       setLoadError("Не удалось загрузить решение группы");
     } finally {
       clearTimeout(timer);
       if (!controller.signal.aborted) setLoadState("idle");
     }
   }
+  function saved() {
+    tests.reload();
+    void selectGroups([]);
+    setTestIds([]);
+    setSelectKey((value) => value + 1);
+  }
+  function selectTests(ids: string[]) {
+    setTestIds(ids);
+    const chosen = active.filter((row) => ids.includes(String(row.id)));
+    setTeachers(
+      common(
+        chosen.map((row) => (row.assignments || []).map((item) => item.teacher_id).sort((a, b) => a - b).join(",")),
+        "",
+      )
+        .split(",")
+        .filter(Boolean)
+        .map(Number),
+    );
+    setDate(mode === "dates" ? "" : common(chosen.map((row) => row.assignments?.[0]?.start_date || ""), ""));
+    setEndDate(common(chosen.map((row) => row.assignments?.[0]?.end_date || ""), ""));
+    setRoom(common(chosen.map((row) => row.room || ""), ""));
+  }
   async function saveSelection() {
-    await request("/workflow/participation", "PUT", {
-      group_id: Number(group),
+    checkSelection(groupIds, "Выберите хотя бы одну группу");
+    if (participates && (!first || !second)) throw new Error("Выберите первую и вторую дисциплину");
+    await request("/workflow/participation/batch", "PUT", {
+      group_ids: groupIds.map(Number),
       period_id: Number(periods.id),
       participates,
       discipline_ids: participates ? [Number(first), Number(second)] : [],
       reason: reason || null,
     });
-    tests.reload();
+    saved();
+  }
+  async function saveTests() {
+    checkSelection(testIds, "Выберите хотя бы одну проверку");
+    if (mode === "dates" && testIds.length === 1)
+      await request(`/workflow/testing/${testIds[0]}/agreement`, "PUT", {
+        approved,
+        comment: comment || null,
+        scheduled_at: approved && date ? new Date(date + "+03:00").toISOString() : null,
+      });
+    else if (mode === "dates")
+      // A batch only confirms the time already proposed, so scheduled_at is not sent.
+      await request("/workflow/testing/agreement/batch", "PUT", {
+        testing_ids: testIds.map(Number),
+        approved,
+        comment: comment || null,
+      });
+    else
+      await request("/workflow/testing/assignments/batch", "PUT", {
+        testing_ids: testIds.map(Number),
+        teacher_ids: teachers,
+        start_date: date,
+        end_date: endDate,
+        room,
+      });
+    saved();
   }
   return (
     <Page title={titles[mode]}>
@@ -153,8 +221,9 @@ export default function PlanningPage({
           value={periods.id}
           onChange={(value) => {
             periods.setId(value);
-            setTestId("");
-            void selectGroup("");
+            setTestIds([]);
+            void selectGroups([]);
+            setSelectKey((key) => key + 1);
           }}
           options={periods.data.map((row) => ({
             value: String(row.id),
@@ -172,26 +241,18 @@ export default function PlanningPage({
             action.run(saveSelection);
           }}
         >
-          <label>
-            Рекомендованная группа
-            <select
-              aria-label="Рекомендованная группа"
-              required
-              value={group}
-              disabled={eligible.loading || action.busy}
-              onChange={(event) => void selectGroup(event.target.value)}
-            >
-              <option value="">Выберите…</option>
-              {eligible.data.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchSelect
+            key={`groups-${selectKey}`}
+            label="Рекомендованная группа"
+            multiple
+            disabled={eligible.loading || action.busy}
+            value={groupIds}
+            onChange={(ids) => void selectGroups(ids)}
+            options={eligible.data.map((row) => ({ value: String(row.id), label: row.name }))}
+          />
           {loadError && (
             <div role="alert">
-              {loadError} <button type="button" onClick={() => selectGroup(group)}>Повторить</button>
+              {loadError} <button type="button" onClick={() => selectGroups(groupIds)}>Повторить</button>
             </div>
           )}
           <label>
@@ -199,7 +260,7 @@ export default function PlanningPage({
             <select
               required
               inert={loading}
-              disabled={!group || loadState === "slow" || !!loadError}
+              disabled={!groupIds.length || loadState === "slow" || !!loadError}
               value={participates === null ? "" : String(participates)}
               onChange={(event) => setParticipates(event.target.value === "true")}
             >
@@ -210,42 +271,24 @@ export default function PlanningPage({
               <option value="false">Не участвует</option>
             </select>
           </label>
-          <label>
-            Первая дисциплина
-            <select
-              aria-label="Первая дисциплина"
-              inert={loading}
-              disabled={!participates}
-              required
-              value={participates ? first : ""}
-              onChange={(event) => setFirst(event.target.value)}
-            >
-              <option value="">{participates ? "Выберите…" : "—"}</option>
-              {disciplines.data.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Вторая дисциплина
-            <select
-              aria-label="Вторая дисциплина"
-              inert={loading}
-              disabled={!participates}
-              required
-              value={participates ? second : ""}
-              onChange={(event) => setSecond(event.target.value)}
-            >
-              <option value="">{participates ? "Выберите…" : "—"}</option>
-              {disciplines.data.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchSelect
+            key={`first-${selectKey}`}
+            label="Первая дисциплина"
+            disabled={loading || !participates}
+            placeholder={participates ? "Выберите…" : "—"}
+            value={participates ? first : ""}
+            onChange={setFirst}
+            options={disciplineOptions}
+          />
+          <SearchSelect
+            key={`second-${selectKey}`}
+            label="Вторая дисциплина"
+            disabled={loading || !participates}
+            placeholder={participates ? "Выберите…" : "—"}
+            value={participates ? second : ""}
+            onChange={setSecond}
+            options={disciplineOptions}
+          />
           <label>
             Комментарий
             <input
@@ -305,48 +348,20 @@ export default function PlanningPage({
           className="form-grid"
           onSubmit={(event) => {
             event.preventDefault();
-            action.run(async () => {
-              if (mode === "dates")
-                await request(`/workflow/testing/${testId}/agreement`, "PUT", {
-                  approved,
-                  comment: comment || null,
-                  scheduled_at: approved && date ? new Date(date + "+03:00").toISOString() : null,
-                });
-              else
-                await request(`/workflow/testing/${testId}/assignments`, "PUT", {
-                  teacher_ids: teachers,
-                  start_date: date,
-                  end_date: endDate,
-                  room,
-                });
-              tests.reload();
-            });
+            action.run(saveTests);
           }}
         >
-          <label>
-            Проверка
-            <select
-              aria-label="Проверка"
-              required
-              value={testId}
-              onChange={(event) => {
-                setTestId(event.target.value);
-                const current = active.find((row) => row.id === Number(event.target.value));
-                setTeachers(current?.assignments?.map((item) => item.teacher_id) || []);
-                setDate(mode === "dates" ? "" : current?.assignments?.[0]?.start_date || "");
-                setEndDate(current?.assignments?.[0]?.end_date || "");
-                setRoom(current?.room || "");
-              }}
-            >
-              <option value="">Выберите…</option>
-              {active.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {name(groups.data, row.group_id)} —{" "}
-                  {name(disciplines.data, row.discipline_id)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SearchSelect
+            key={`tests-${selectKey}`}
+            label="Проверка"
+            multiple
+            value={testIds}
+            onChange={selectTests}
+            options={active.map((row) => ({
+              value: String(row.id),
+              label: `${name(groups.data, row.group_id)} — ${name(disciplines.data, row.discipline_id)}`,
+            }))}
+          />
           {mode === "dates" ? (
             <>
               <label>
@@ -369,7 +384,12 @@ export default function PlanningPage({
                   onChange={(event) => setComment(event.target.value)}
                 />
               </label>
-              {approved && <label>Дата и время (Москва)<input required type="datetime-local" value={date} onChange={(event) => setDate(event.target.value)} /></label>}
+              {approved && testIds.length <= 1 && <label>Дата и время (Москва)<input required type="datetime-local" value={date} onChange={(event) => setDate(event.target.value)} /></label>}
+              {testIds.length > 1 && (
+                <p className="field-help">
+                  При нескольких проверках подтверждается уже предложенное время; своё время предлагается по одной проверке
+                </p>
+              )}
             </>
           ) : (
             <>

@@ -342,3 +342,40 @@ input[type="checkbox"] {
   display: grid;
   gap: 12px;
 }
+.search-select-anchor {
+  position: relative;
+}
+.search-select-panel {
+  min-width: 380px;
+  max-height: 360px;
+  padding: 8px;
+}
+/* The form styles for labels and inputs must not reach the search field and checkboxes. */
+.search-select-panel .search-input {
+  border: none;
+  background: none;
+  padding: 0;
+}
+.search-select-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.search-select-panel .cb-container {
+  flex-direction: row;
+  flex: none;
+  min-width: 0;
+  height: auto;
+  margin: 0;
+}
+.search-select-panel .cb-text {
+  margin: 0;
+}
+.search-select-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 14px;
+}
