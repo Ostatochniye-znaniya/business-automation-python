@@ -452,8 +452,8 @@ async def _save_agreement(db, actor, tid, data: AgreementSave):
             if r["start_date"] and r["end_date"]:
                 message += f" с {r['start_date']:%d.%m.%Y} по {r['end_date']:%d.%m.%Y} (Москва)"
             raise HTTPException(422, message)
-        await check_collision(db, r, [a["teacher_id"] for a in r["assignments"]], dt)
         if dt != previous:
+            await check_collision(db, r, [a["teacher_id"] for a in r["assignments"]], dt)
             await execute(
                 db,
                 "UPDATE testing_teacher_approval SET status='pending',responded_at=NULL WHERE testing_id=:i",
