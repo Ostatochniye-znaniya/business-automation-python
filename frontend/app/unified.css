@@ -118,6 +118,35 @@ input[type="checkbox"] {
 .notice.error {
   border-left: 3px solid var(--accent-red-c);
 }
+.action-toast {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  z-index: 1000;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 14px 18px;
+  border: 1px solid var(--secondary-border-c);
+  border-left: 4px solid var(--alert-success-c);
+  border-radius: 10px;
+  background: var(--background-main-element-c);
+  color: var(--secondary-font-c);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  font-size: 14px;
+  animation: action-toast-in 180ms ease-out;
+}
+.action-toast.error {
+  border-left-color: var(--alert-error-c);
+}
+@keyframes action-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 .row-actions {
   display: flex;
   flex-wrap: wrap;
@@ -278,6 +307,15 @@ input[type="checkbox"] {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+}
+.recommendation-previous-cell .recommendation-periods {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.recommendation-previous-cell .recommendation-period {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px;
 }
 .recommendation-period {
   display: grid;

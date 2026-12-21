@@ -93,7 +93,14 @@ export default function RecommendationsPage() {
   return (
     <Page title="Списки рекомендуемых групп">
       <Notice text={error} error />
-      <Notice text={action.notice} error={action.failed} />
+      {action.notice && (
+        <div
+          className={`action-toast${action.failed ? " error" : ""}`}
+          role={action.failed ? "alert" : "status"}
+        >
+          {action.notice}
+        </div>
+      )}
       <section className="recommendation-filters">
         <div className="recommendation-filters-head">
           <h2>Фильтры</h2>
@@ -312,12 +319,11 @@ export default function RecommendationsPage() {
           },
           {
             header: "Всего тестирований",
-            accessor: (row) => (
-              <span title={`Всего тестирований по группе: ${row.testings.length}`}>
-                {row.testings.length}
+            accessor: () => (
+              <span title={`Всего предыдущих тестирований: ${buckets[0].length}`}>
+                {buckets[0].length}
               </span>
             ),
-            sortFn: (a, b) => a.testings.length - b.testings.length,
           },
           ...buckets.map((bucket, index) => ({
             header: [
@@ -325,6 +331,7 @@ export default function RecommendationsPage() {
               "Текущие тестирования",
               "Планируемые тестирования",
             ][index],
+            className: index === 0 ? "recommendation-previous-cell" : undefined,
             accessor: (group: Overview) => (
               <div className="recommendation-periods">
                 {!bucket.length && "—"}
