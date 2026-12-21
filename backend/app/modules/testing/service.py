@@ -1,16 +1,49 @@
 from datetime import date, datetime, time
 
 from fastapi import HTTPException
+from sqlalchemy import bindparam, text
 
 from app.api.common import latest, staff
 from app.db.queries import rows
 from app.modules.departments.units import department_id as parse_department_id
 from app.modules.departments.units import department_key
+from app.modules.orders.service import order_calendar
 from app.modules.periods.service import calendar
 from app.modules.results.assessment import assessment_type
 from app.modules.users.identity import DEAN_ROLES, MANAGER_ROLES, require_role
 
 PLANNERS = MANAGER_ROLES | {"hod", "department_responsible"}
+
+
+async def validate_testing_dates(db, period_id: int, start: date, end: date | None = None):
+    order = await order_calendar(db, period_id)
+    first, last = order.testing_start_date, order.testing_end_date
+    if not first or not last or first > last:
+        raise HTTPException(409, "Сроки тестирования не утверждены")
+    if not first <= start <= (end or start) <= last:
+        raise HTTPException(
+            422,
+            f"Тестирование разрешено с {first:%d.%m.%Y} по {last:%d.%m.%Y} включительно (Москва)",
+        )
+
+
+async def check_collision(db, test, teacher_ids: list[int], scheduled: datetime):
+    query = text(
+        """SELECT t.id FROM testing t
+        LEFT JOIN testing_teacher_approval a ON a.testing_id=t.id
+        LEFT JOIN reports r ON r.id=t.report_id
+        WHERE t.id<>:tid AND COALESCE(t.status, '') NOT IN ('Cancelled','Canceled')
+          AND DATE(t.scheduled_date)=DATE(:dt)
+          AND COALESCE(t.scheduled_time,TIME(t.scheduled_date))=TIME(:dt)
+          AND (t.group_id=:gid OR COALESCE(a.teacher_id,r.teacher_id) IN :teachers)
+        LIMIT 1"""
+    ).bindparams(bindparam("teachers", expanding=True))
+    collision = await db.scalar(
+        query,
+        dict(tid=test["id"], gid=test["group_id"], dt=scheduled, teachers=teacher_ids),
+    )
+    if collision:
+        raise HTTPException(409, "У группы или преподавателя уже есть проверка в это время")
 
 
 async def checks(

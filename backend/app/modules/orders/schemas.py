@@ -4,6 +4,20 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class OrderCalendar(BaseModel):
+    period_id: int
+    order_id: int | None = None
+    status: Literal["Сроки утверждены", "Сроки не утверждены"]
+    preparation_start_date: Date | None = None
+    preparation_end_date: Date | None = None
+    testing_start_date: Date | None = None
+    testing_end_date: Date | None = None
+    electronic_report_deadline: Date | None = None
+    paper_reports_required: bool | None = None
+    paper_report_deadline: Date | None = None
+    analysis_end_date: Date | None = None
+
+
 class OrderCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     title: str = Field(min_length=1, max_length=255)
