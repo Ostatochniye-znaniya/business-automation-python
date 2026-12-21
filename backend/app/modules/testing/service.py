@@ -65,26 +65,31 @@ async def checks(
     return await _load_checks(db, where, params)
 
 
-async def dashboard_checks(db, actor, period_id):
+def dashboard_scope(actor) -> tuple[int | None, int | None]:
     # Statistics follow the widest organizational role, independent of teacher assignments.
     staff(actor)
+    if actor.has_role(MANAGER_ROLES):
+        return None, None
+    if actor.has_role(DEAN_ROLES):
+        if actor.faculty_id is None:
+            raise HTTPException(403, "Не определён факультет пользователя")
+        return actor.faculty_id, None
+    if actor.department_id is None:
+        raise HTTPException(403, "Не определена кафедра пользователя")
+    return None, actor.department_id
+
+
+async def dashboard_checks(db, actor, period_id):
+    faculty, department = dashboard_scope(actor)
     where = ["t.discipline_id IS NOT NULL", "t.semester_id=:period"]
     params = {"period": period_id}
-    by_department = False
-    if not actor.has_role(MANAGER_ROLES):
-        if actor.has_role(DEAN_ROLES):
-            if actor.faculty_id is None:
-                raise HTTPException(403, "Не определён факультет пользователя")
-            where.append("f.id=:faculty")
-            params["faculty"] = actor.faculty_id
-        else:
-            if actor.department_id is None:
-                raise HTTPException(403, "Не определена кафедра пользователя")
-            where.append("dep.id=:department")
-            params["department"] = actor.department_id
-            by_department = True
-
-    return await _load_checks(db, where, params), by_department
+    if faculty is not None:
+        where.append("f.id=:faculty")
+        params["faculty"] = faculty
+    if department is not None:
+        where.append("dep.id=:department")
+        params["department"] = department
+    return await _load_checks(db, where, params), department is not None
 
 
 async def _load_checks(db, where, params):

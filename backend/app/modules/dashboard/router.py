@@ -1,7 +1,9 @@
 from collections import defaultdict
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
+from app.modules.dashboard.schemas import FacultyStatistics
+from app.modules.dashboard.service import faculty_statistics
 from app.modules.testing.service import dashboard_checks
 from app.modules.users.identity import Actor, Session
 
@@ -28,6 +30,7 @@ async def dashboard(period_id: int, db: Session, actor: Actor):
         result.append(
             dict(
                 id=i,
+                faculty_id=tests[0]["faculty_id"],
                 name=tests[0][label],
                 groups=dict(required=groups, actual=groups),
                 disciplines=dict(required=2 * groups, actual=len(tests)),
@@ -41,3 +44,10 @@ async def dashboard(period_id: int, db: Session, actor: Actor):
             )
         )
     return dict(departments=result)
+
+
+@router.get("/dashboard/details")
+async def dashboard_details(
+    db: Session, actor: Actor, period_id: int = Query(gt=0), faculty_id: int = Query(gt=0)
+) -> FacultyStatistics:
+    return await faculty_statistics(db, actor, period_id, faculty_id)
