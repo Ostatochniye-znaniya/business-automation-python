@@ -172,6 +172,27 @@ export default function ReportsPage() {
     },
     { header: "Бумажный отчёт", accessor: (row) => tag(row.paper_status) },
     {
+      header: "Замечания проверки электронного вида",
+      accessor: (row) => row.electronic_comment || "—",
+    },
+    {
+      header: "Замечания по отчётам в бумажном виде",
+      accessor: (row) => row.paper_comment || "—",
+    },
+    {
+      header: "Сдано в эл. виде",
+      accessor: (row) => (row.electronic_submitted ? "Да" : "Нет"),
+    },
+    {
+      header: "Сдано в бумажном виде",
+      accessor: (row) =>
+        row.paper_submitted === null ? "Не требуется" : row.paper_submitted ? "Да" : "Нет",
+    },
+    {
+      header: "Всё сдано",
+      accessor: (row) => (row.all_submitted ? "Да" : "Нет"),
+    },
+    {
       header: "Участвовали ≥ 50%",
       accessor: (row) => (
         <span
