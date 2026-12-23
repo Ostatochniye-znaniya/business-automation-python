@@ -33,6 +33,7 @@ def test_production_allows_mock_auth_without_sso():
     settings = Settings(
         _env_file=None,
         APP_ENV="production",
+        DEMO_DATA=False,
         MOCK_AUTH_ENABLED=True,
         SHARED_SESSION_SECRET="x" * 32,
     )
