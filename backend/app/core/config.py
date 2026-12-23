@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     SHARED_SESSION_SECRET: SecretStr | None = None
     LOG_LEVEL: str = "INFO"
     DEMO_DATA: bool = False
+    MOCK_AUTH_ENABLED: bool = False
+    MOCK_AUTH_DEFAULT_ROLE: str = "Admin"
+    MOCK_AUTH_HEADER_NAME: str = "X-Mock-Role"
     REPORT_STORAGE_DIR: str = "storage/reports"
     S3_ENDPOINT: str | None = None
     S3_BUCKET: str = "knowledgeapp-documents"
@@ -71,7 +74,7 @@ class Settings(BaseSettings):
             "127.0.0.1",
         }:
             raise ValueError("Demo fixtures require the standalone database")
-        if self.APP_ENV == "production":
+        if self.APP_ENV == "production" and not self.MOCK_AUTH_ENABLED:
             if (
                 not self.AUTH_BASE.startswith("https://")
                 or not self.SERVICE_NAME

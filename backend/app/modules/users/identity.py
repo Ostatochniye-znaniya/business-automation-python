@@ -15,11 +15,21 @@ from app.core.config import get_settings
 from app.db.dependencies import get_db_session
 from app.integrations.identity_provider import fetch_identity
 from app.modules.departments.models import Faculty
+from app.modules.users.mock_auth import (
+    MockProfile,
+    default_mock_profile,
+    ensure_mock_profile,
+    extract_mock_role_candidate,
+    mock_auth_enabled,
+    resolve_mock_profile,
+)
 from app.modules.users.models import Role, Status, User, UserRole
 
 Session = Annotated[AsyncSession, Depends(get_db_session)]
 COOKIE = "py_session"
+MOCK_ROLE_COOKIE = "mock_role"
 SESSION_SECONDS = 8 * 60 * 60
+MOCK_COOKIE_SECONDS = 7 * 24 * 60 * 60
 DEV_SECRET = token_bytes(32)
 DEMO_PREFIX = "py-demo-"
 ROLE_NAMES = {
@@ -83,9 +93,21 @@ def create_session(response: Response, user_id: int) -> None:
         f"{message}.{signature(message)}",
         httponly=True,
         samesite="lax",
-        secure=get_settings().APP_ENV == "production",
+        secure=get_settings().APP_ENV == "production" and not get_settings().MOCK_AUTH_ENABLED,
         max_age=SESSION_SECONDS,
         path="/py",
+    )
+
+
+def set_mock_role_cookie(response: Response, role_slug: str) -> None:
+    response.set_cookie(
+        MOCK_ROLE_COOKIE,
+        role_slug,
+        httponly=False,
+        samesite="lax",
+        secure=False,
+        max_age=MOCK_COOKIE_SECONDS,
+        path="/",
     )
 
 
@@ -157,7 +179,39 @@ async def find_user(
     return CurrentUser.model_validate(data)
 
 
+async def resolve_mock_actor(session: AsyncSession, profile: MockProfile) -> CurrentUser:
+    try:
+        return await find_user(session, external_id=profile.external_id)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+    if session.in_transaction():
+        await session.rollback()
+    async with session.begin():
+        uid = await ensure_mock_profile(session, profile)
+    return await find_user(session, user_id=uid)
+
+
 async def get_current_user(request: Request, session: Session) -> CurrentUser:
+    if mock_auth_enabled():
+        candidate = extract_mock_role_candidate(request)
+        if candidate:
+            profile = resolve_mock_profile(candidate) or default_mock_profile()
+            actor = await resolve_mock_actor(session, profile)
+        else:
+            user_id = session_user_id(request.cookies.get(COOKIE))
+            if user_id is not None:
+                try:
+                    actor = await find_user(session, user_id=user_id)
+                except HTTPException as exc:
+                    if exc.status_code != 401:
+                        raise
+                    actor = await resolve_mock_actor(session, default_mock_profile())
+            else:
+                actor = await resolve_mock_actor(session, default_mock_profile())
+        await session.rollback()
+        return actor
+
     authorization = request.headers.get("authorization")
     if authorization:
         scheme, _, token = authorization.partition(" ")

@@ -15,11 +15,23 @@ from app.modules.departments.units import department_key
 from app.modules.users.identity import (
     COOKIE,
     DEMO_PREFIX,
+    MOCK_ROLE_COOKIE,
     Actor,
     CurrentUser,
     Session,
     create_session,
     find_user,
+    resolve_mock_actor,
+    set_mock_role_cookie,
+)
+from app.modules.users.mock_auth import (
+    MOCK_EXTERNAL_IDS,
+    MOCK_PROFILES,
+    ensure_mock_users,
+    mock_auth_enabled,
+    resolve_mock_profile,
+    resolve_request_mock_profile,
+    serialize_mock_profile,
 )
 from app.modules.users.schemas import DevelopmentLogin
 
@@ -77,33 +89,71 @@ async def config():
 
 @router.get("/auth/dev-users")
 async def demo_roles(session: Session):
-    if not demo_enabled():
-        return []
-    people = await rows(
-        session,
-        "SELECT id,name,external_id FROM users WHERE external_id LIKE :prefix ORDER BY id",
-        prefix=DEMO_PREFIX + "%",
-    )
-    return [
-        dict(id=p["id"], full_name=p["name"], role=ROLES[code])
-        for p in people
-        if (code := p["external_id"][len(DEMO_PREFIX) :].split(":")[0]) in ROLES
-    ]
+    if demo_enabled():
+        people = await rows(
+            session,
+            "SELECT id,name,external_id FROM users WHERE external_id LIKE :prefix ORDER BY id",
+            prefix=DEMO_PREFIX + "%",
+        )
+        return [
+            dict(id=p["id"], full_name=p["name"], role=ROLES[code])
+            for p in people
+            if (code := p["external_id"][len(DEMO_PREFIX) :].split(":")[0]) in ROLES
+        ]
+    if mock_auth_enabled():
+        people = await rows(
+            session,
+            "SELECT id,name,external_id FROM users WHERE external_id LIKE 'mock-%' ORDER BY id",
+        )
+        by_ext = {p["external_id"]: p for p in people if p["external_id"] in MOCK_EXTERNAL_IDS}
+        if len(by_ext) < len(MOCK_PROFILES):
+            if session.in_transaction():
+                await session.rollback()
+            async with session.begin():
+                await ensure_mock_users(session)
+            people = await rows(
+                session,
+                "SELECT id,name,external_id FROM users WHERE external_id LIKE 'mock-%' ORDER BY id",
+            )
+            by_ext = {
+                p["external_id"]: p for p in people if p["external_id"] in MOCK_EXTERNAL_IDS
+            }
+        return [
+            dict(
+                id=by_ext[p.external_id]["id"],
+                full_name=by_ext[p.external_id]["name"] or p.full_name,
+                role=ROLES[p.role_slug],
+            )
+            for p in MOCK_PROFILES
+            if p.role_slug in ROLES and p.external_id in by_ext
+        ]
+    return []
 
 
 @router.post("/auth/dev-login", dependencies=[Depends(limit_login)])
 async def demo_login(data: DevelopmentLogin, response: Response, session: Session):
-    if not demo_enabled():
-        raise HTTPException(403, "Демонстрационный вход отключён")
-    actor = await find_user(session, user_id=data.user_id)
-    if actor.external_id not in {DEMO_PREFIX + code for code in ROLES}:
-        raise HTTPException(403, "Только демонстрационные учётные записи")
-    create_session(response, actor.id)
-    return public_user(actor)
+    if demo_enabled():
+        actor = await find_user(session, user_id=data.user_id)
+        if actor.external_id not in {DEMO_PREFIX + code for code in ROLES}:
+            raise HTTPException(403, "Только демонстрационные учётные записи")
+        create_session(response, actor.id)
+        return public_user(actor)
+    if mock_auth_enabled():
+        actor = await find_user(session, user_id=data.user_id)
+        if actor.external_id not in MOCK_EXTERNAL_IDS:
+            raise HTTPException(403, "Только тестовые учётные записи")
+        create_session(response, actor.id)
+        set_mock_role_cookie(response, actor.roleSlug)
+        return public_user(actor)
+    raise HTTPException(403, "Демонстрационный вход отключён")
 
 
 class Callback(BaseModel):
     access: str = Field(min_length=1, max_length=16000)
+
+
+class MockSwitchBody(BaseModel):
+    role: str | None = Field(default=None, max_length=128)
 
 
 async def sync_identity(session: AsyncSession, identity: IdentityProfile) -> CurrentUser:
@@ -144,7 +194,13 @@ async def sync_identity(session: AsyncSession, identity: IdentityProfile) -> Cur
 
 
 @router.post("/auth/callback", dependencies=[Depends(limit_login)])
-async def login(data: Callback, response: Response, session: Session):
+async def login(data: Callback, request: Request, response: Response, session: Session):
+    if mock_auth_enabled():
+        profile = resolve_request_mock_profile(request)
+        actor = await resolve_mock_actor(session, profile)
+        create_session(response, actor.id)
+        set_mock_role_cookie(response, actor.roleSlug)
+        return {"user": public_user(actor)}
     if demo_enabled():
         raise HTTPException(403, "Автономный режим")
     identity = await fetch_identity(data.access)
@@ -167,6 +223,8 @@ async def me(actor: Actor):
 @router.post("/auth/refresh")
 async def refresh(actor: Actor, response: Response):
     create_session(response, actor.id)
+    if mock_auth_enabled():
+        set_mock_role_cookie(response, actor.roleSlug)
     return {"user": public_user(actor)}
 
 
@@ -174,3 +232,56 @@ async def refresh(actor: Actor, response: Response):
 async def logout(response: Response):
     response.delete_cookie(COOKIE, path="/py")
     response.delete_cookie(DIRECTORY_COOKIE, path="/py")
+    response.delete_cookie(MOCK_ROLE_COOKIE, path="/")
+
+
+@router.get("/auth/mock/roles")
+async def mock_roles():
+    return [serialize_mock_profile(profile) for profile in MOCK_PROFILES]
+
+
+@router.get("/auth/mock/status")
+async def mock_status(request: Request):
+    settings = get_settings()
+    active = resolve_request_mock_profile(request).role_slug if mock_auth_enabled() else None
+    return {
+        "enabled": settings.MOCK_AUTH_ENABLED,
+        "default_role": settings.MOCK_AUTH_DEFAULT_ROLE,
+        "header_name": settings.MOCK_AUTH_HEADER_NAME,
+        "current_active_role": active,
+        "available_roles": [serialize_mock_profile(profile) for profile in MOCK_PROFILES],
+    }
+
+
+async def _switch_mock_role(role: str | None, response: Response, session: Session):
+    if not mock_auth_enabled():
+        raise HTTPException(400, "MOCK авторизация отключена в конфигурации .env")
+    if not role or not role.strip():
+        raise HTTPException(400, "Укажите роль для переключения, например ?role=teacher")
+    profile = resolve_mock_profile(role)
+    if profile is None:
+        raise HTTPException(404, f"Роль '{role}' не найдена среди доступных MOCK ролей")
+    actor = await resolve_mock_actor(session, profile)
+    create_session(response, actor.id)
+    set_mock_role_cookie(response, profile.role_slug)
+    return {
+        "success": True,
+        "message": f"Успешно переключено на роль: {profile.role} ({profile.role_slug})",
+        "active_role": profile.role_slug,
+        "user": public_user(actor),
+    }
+
+
+@router.get("/auth/mock/switch")
+async def mock_switch_get(response: Response, session: Session, role: str | None = None):
+    return await _switch_mock_role(role, response, session)
+
+
+@router.post("/auth/mock/switch")
+async def mock_switch_post(
+    response: Response,
+    session: Session,
+    role: str | None = None,
+    body: MockSwitchBody | None = None,
+):
+    return await _switch_mock_role(role or (body.role if body else None), response, session)
