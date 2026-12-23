@@ -110,6 +110,9 @@ export interface ReportRow {
   paper_comment: string | null;
   paper_reports_required: boolean;
   final_status: string;
+  electronic_submitted: boolean;
+  paper_submitted: boolean | null;
+  all_submitted: boolean;
   has_file: boolean;
   total_students: number;
   participated_students: number;
