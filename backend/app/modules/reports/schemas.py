@@ -70,6 +70,11 @@ class ReportOverview(BaseModel):
     paper_comment: str | None
     paper_reports_required: bool
     final_status: str
+    electronic_submitted: bool = Field(description="Электронная версия принята проверяющим")
+    paper_submitted: bool | None = Field(
+        description="Бумажная версия принята; null, если она не требуется"
+    )
+    all_submitted: bool = Field(description="Все обязательные версии приняты")
     has_file: bool
     total_students: int
     participated_students: int

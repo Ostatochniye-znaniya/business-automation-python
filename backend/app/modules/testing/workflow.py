@@ -64,7 +64,15 @@ async def overview(
     )
     return page(
         [
-            r
+            {
+                **r,
+                "electronic_submitted": r["electronic_status"] == "APPROVED",
+                "paper_submitted": (
+                    r["paper_status"] == "APPROVED" if r["paper_reports_required"] else None
+                ),
+                "all_submitted": r["electronic_status"] == "APPROVED"
+                and (not r["paper_reports_required"] or r["paper_status"] == "APPROVED"),
+            }
             for r in await checks(db, actor, period_id)
             if r["status"] != "CANCELLED"
             and all(v is None or r[k] == v for k, v in filters.items())
