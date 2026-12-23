@@ -11,6 +11,7 @@ from app.core.logging import configure_logging
 from app.db.demo import seed_demo
 from app.db.schema import verify_migration, verify_schema
 from app.db.session import engine, session_factory
+from app.modules.users.mock_auth import ensure_mock_users
 
 
 @asynccontextmanager
@@ -21,6 +22,9 @@ async def lifespan(application: FastAPI):
         if get_settings().DEMO_DATA:
             async with session_factory.begin() as session:
                 await seed_demo(session)
+        if get_settings().MOCK_AUTH_ENABLED:
+            async with session_factory.begin() as session:
+                await ensure_mock_users(session)
         yield
     finally:
         await engine.dispose()
